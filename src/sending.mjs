@@ -11,12 +11,13 @@ const DAILY_LIMIT = 500; // a runaway bot must not get the Apple account flagged
 const MAX_OPEN_APPROVALS = 10; // per bot: each one is a notice on the owner's screen
 const WENT_OUT = new Set(['sending', 'submitted', 'delivered', 'read', 'unknown']);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const hashOf = (target, text) => sha256(JSON.stringify([target, text]));
 
 export class SendError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
-export function createSending({ store, apple, clock, owner, notify = () => {}, log = () => {}, confirmWaitMs = 500, dailyLimit = DAILY_LIMIT }) {
+export function createSending({ store, apple, clock, owner, notify = () => {}, log = () => {}, confirmWaitMs = 500, dailyLimit = DAILY_LIMIT, maxOpen = MAX_OPEN_APPROVALS, where = 'Open the approval link to send it.' }) {
   const sends = () => store.state.sends;
   const approvals = () => store.state.approvals;
   const keyOf = (grant, idempotencyKey) => `${grant.clientId}:${idempotencyKey}`;
@@ -126,7 +127,7 @@ export function createSending({ store, apple, clock, owner, notify = () => {}, l
   async function send(grant, { chatGuid, to, service, text, idempotencyKey }, base) {
     const target = to ? { to, service: service ?? 'iMessage' } : { chatGuid }; // as given
     const key = keyOf(grant, idempotencyKey);
-    const hash = sha256(JSON.stringify([target, text]));
+    const hash = hashOf(target, text);
     const known = sends()[key];
     if (known) {
       if (known.hash !== hash) throw new SendError('idempotency_conflict', 'This idempotencyKey was used for another message. Use a new key for a new message.');
@@ -134,8 +135,8 @@ export function createSending({ store, apple, clock, owner, notify = () => {}, l
     }
     const { person, unproven } = to ? personOf(to) : {};
     if (sentInLastDay() >= dailyLimit) throw new SendError('daily_limit', `This Mac sent ${dailyLimit} messages in the last 24 hours. Try again later.`);
-    if (grant.sendMode !== 'auto' && openApprovals(grant) >= MAX_OPEN_APPROVALS) {
-      throw new SendError('too_many_open', `${MAX_OPEN_APPROVALS} messages already wait for the owner. Wait until the owner answers them.`);
+    if (grant.sendMode !== 'auto' && openApprovals(grant) >= maxOpen) {
+      throw new SendError('too_many_open', `${maxOpen} messages already wait for the owner. Wait until the owner answers them.`);
     }
     // The record is on disk before the first wait, so two calls with one key can never both send.
     const record = {
@@ -167,7 +168,7 @@ export function createSending({ store, apple, clock, owner, notify = () => {}, l
     record.approvalId = `ap_${randomToken(18)}`;
     approvals()[record.approvalId] = { sendKey: key, expiresAt: clock() + APPROVAL_TTL };
     store.save();
-    notify({ title: `${grant.name} wants to send a message`, body: `To ${noticeName(record.recipient)}. Open the approval link to send it.` });
+    notify({ title: `${grant.name} wants to send a message`, body: `To ${noticeName(record.recipient)}. ${where}` });
     return view(record, base);
   }
 
@@ -190,6 +191,21 @@ export function createSending({ store, apple, clock, owner, notify = () => {}, l
       if (now && now.state !== 'pending' && now.state !== record.state) { record.state = now.state; store.save(); }
     }
     return view(record, base);
+  }
+
+  // The owner said yes or no at another place than the approval page (figment/sends.mjs).
+  const waits = (record) => record?.state === 'approval_required' && approvals()[record.approvalId]?.expiresAt >= clock();
+  async function release(grant, idempotencyKey) {
+    const record = sends()[keyOf(grant, idempotencyKey)];
+    if (waits(record)) return view(await deliver(record, grant), '');
+    return status(grant, idempotencyKey, '');
+  }
+  function drop(grant, idempotencyKey, end = { state: 'denied' }) {
+    const record = sends()[keyOf(grant, idempotencyKey)];
+    if (record?.state !== 'approval_required') return;
+    Object.assign(record, end);
+    forgetMessage(record);
+    store.save();
   }
 
   // The approval page: the owner sees the text and the recipient, then taps Send.
@@ -229,5 +245,5 @@ export function createSending({ store, apple, clock, owner, notify = () => {}, l
       ? 'The Mac cannot tell if the message left.' : 'You can close this page.'), cookie);
   }
 
-  return { send, status, approvalPage };
+  return { send, status, release, drop, approvalPage };
 }

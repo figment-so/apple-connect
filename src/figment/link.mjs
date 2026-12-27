@@ -4,7 +4,7 @@
 // - Pairing: this Mac shows a code, you confirm it on figment.so, and this Mac asks once more before it connects.
 // - The key of this Mac is made here and stays here. figment.so gets only its SHA-256.
 // - One outbound connection. Figment can ask for the named reads in reads.mjs, for the apps that you left on,
-//   and for the two operations in sends.mjs, only when you turned sending on.
+//   and for the operations in sends.mjs, only when you turned sending on. A message that waits for you stays on this Mac.
 import crypto from 'node:crypto';
 import { keepConnected } from '../relay-client.mjs';
 import { VERSION, sha256 } from '../util.mjs';
@@ -72,9 +72,9 @@ export async function pair({ site, name, apps, send = false, show, confirm, wait
 export const leave = (link, key) => post(link.site, 'leave', { macId: link.macId, key });
 
 /** Keeps this Mac connected while Apple Connect runs. `onState`: 'online', 'offline', 'unpaired', 'replaced', 'update'. */
-export function connectFigment({ link, key, apple, store, log = () => {}, onState = () => {}, confirmWaitMs, ...options }) {
+export function connectFigment({ link, key, apple, store, log = () => {}, onState = () => {}, notify, confirmWaitMs, ...options }) {
   const reads = createReads({ apple, apps: link.apps });
-  const sends = link.send === true && link.apps.includes('messages') ? createSends({ apple, store, ...(confirmWaitMs === undefined ? {} : { confirmWaitMs }) }) : null;
+  const sends = link.send === true && link.apps.includes('messages') ? createSends({ apple, store, notify, ...(confirmWaitMs === undefined ? {} : { confirmWaitMs }) }) : null;
   const operations = [...reads.operations, ...(sends ? SENDS : [])];
   // Before a message goes out, this Mac asks the relay if Figment still waits. A call that sat in a sleeping
   // Mac's connection is old: the relay does not answer it, and nothing is sent.
@@ -87,13 +87,11 @@ export function connectFigment({ link, key, apple, store, log = () => {}, onStat
   });
   async function answerTo(socket, { id, operation, params, idempotencyKey }) {
     if (!sends) return reads.answer(operation, params ?? {});
-    if (operation === 'messages.status') {
-      const answer = await reads.answer(operation, {});
-      return answer.ok ? { ok: true, data: { ...answer.data, capabilities: { newConversations: true, relayAll: true } } } : answer;
-    }
-    if (operation === 'messages.send') return { ok: true, data: await sends.send(params, idempotencyKey, () => stillWanted(socket, id)) };
-    if (operation === 'messages.receipt') {
-      const data = await sends.receipt(params).catch(() => null);
+    if (operation === 'messages.hold') return { ok: true, data: await sends.hold(params, idempotencyKey) };
+    if (operation === 'messages.release') return { ok: true, data: await sends.release(params, () => stillWanted(socket, id)) };
+    if (operation === 'messages.drop') return { ok: true, data: sends.drop(params) };
+    if (operation === 'messages.held' || operation === 'messages.receipt') {
+      const data = await (operation === 'messages.held' ? sends.held(params) : sends.receipt(params)).catch(() => null);
       return data ? { ok: true, data } : { ok: false, error: 'not_found' };
     }
     return reads.answer(operation, params ?? {});
@@ -115,8 +113,8 @@ export function connectFigment({ link, key, apple, store, log = () => {}, onStat
       // This Mac answers for its own pairing only.
       const answer = frame.connectionId !== link.connectionId ? { ok: false, error: 'failed' } : await answerTo(socket, frame);
       const app = String(frame.operation).split('.')[0];
-      if (frame.operation === 'messages.send' && answer.ok) log(`message for Figment: ${answer.data.delivery === 'not_sent' ? `not sent (${answer.data.reason})` : answer.data.state}`);
-      else if (answer.ok && !['messages.status', 'messages.receipt', 'contacts.resolve'].includes(frame.operation)) log(`Figment read ${app[0].toUpperCase()}${app.slice(1)} for your assistant.`);
+      if (['messages.hold', 'messages.release'].includes(frame.operation) && answer.ok) log(`message for Figment: ${answer.data.delivery === 'not_sent' ? `not sent (${answer.data.reason})` : answer.data.state === 'held' ? 'kept on this Mac' : answer.data.state}`);
+      else if (answer.ok && !['messages.status', 'contacts.resolve', ...SENDS].includes(frame.operation)) log(`Figment read ${app[0].toUpperCase()}${app.slice(1)} for your assistant.`);
       if (!answer.ok) log(`Figment asked for ${app} and got: ${answer.error}`);
       socket.send(JSON.stringify({ t: 'answer', id: frame.id, ...answer }));
     },

@@ -212,7 +212,7 @@ async function pairStep(secrets, apple, old, flags) {
     else if (!flags.yes) send = !/^n/i.test(await ask('  May it also send messages? You choose on figment.so if each one needs your approval. y/n [y]: ', process.stdin.isTTY ? 'y' : 'n'));
     if (send) await showSendAccess(apple);
   }
-  out(dim(`  What your assistant asks for passes through Figment. It is never stored.${send ? ' A message to send is kept encrypted there for about a day, so you can approve it.' : ''}`));
+  out(dim(`  What your assistant asks for passes through Figment. It is never stored.${send ? ' A message that waits for your yes stays on this Mac.' : ''}`));
   const oldKey = old && secrets.get('figment-key');
   const result = await pair({
     site: siteOf(), name: macName(), apps, send, waitMs: Number(process.env.APPLE_CONNECT_PAIR_WAIT_MS) || undefined,
@@ -361,7 +361,7 @@ async function start(flags, own) {
     if (!key) { reach.figment = 'unpaired'; log('The key for Figment is not in the Keychain. Run: apple-connect pair'); return; }
     let shown = false;
     figment = connectFigment({
-      link, key, apple, store, log,
+      link, key, apple, store, log, notify,
       onState(state) {
         if (state === 'update') { log(TOO_OLD); return; }
         if (state === 'online') { if (shown) log('Connected to Figment.'); else { shown = true; printFigment(link); } }

@@ -30,7 +30,7 @@ You choose the apps for each assistant on the Allow page.
 | Passes through | Your own Cloudflare account, tunnel or computer | Figment |
 | Can do | Read and send | Read and send |
 
-**Easy:** your messages pass through Figment on the way to your assistant. They are never stored. A message to send is kept encrypted for about a day, so you can approve it.
+**Easy:** your messages pass through Figment on the way to your assistant. They are never stored. A message that waits for your approval stays on your Mac.
 **Private:** nothing goes through Figment.
 
 ### Use the Figment connector
