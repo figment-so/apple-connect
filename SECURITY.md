@@ -7,21 +7,32 @@ Please do not open a public issue for a security problem. Tell us what you found
 
 ## What protects your data
 
-- **Your Mac only.** The server listens on `127.0.0.1`. It reaches the internet only through the relay or tunnel that you set up.
+- **Your Mac only.** The server listens on `127.0.0.1`. It reaches the internet only through the relay or tunnel that you set up, or through the Figment connector if you pair this Mac.
 - **You press Allow.** An assistant gets nothing until you press Allow on the page from your Mac and type your owner code. The code is asked each time an assistant is allowed or gets more access. It is shown once at setup; only a salted hash is stored.
 - **You approve each message**, unless you turn on *Send without asking* for a bot. The page shows the text and who gets it; for a group, all members. A browser where you typed the owner code can approve messages for 30 days without it. A new owner code ends that.
 - **No text is kept.** The text of a message is deleted after the send, when you say no, or when the request ends after 10 minutes. If the Mac cannot confirm a send, the text goes after one day.
 - **Limits for strangers.** Sign-in pages, registrations and wrong codes are limited for each network. Wrong codes from others do not lock you out. Assistants that are already connected are not held back by these limits.
 - **Read only.** Messages, Contacts, Notes and Reminders are opened read only. The only change Apple Connect can make is to send a message through the Messages app.
 - **No stored tokens.** Access tokens are random and stored as SHA-256 hashes. They last one hour. Refresh tokens are exchanged at each use; an old one that comes back ends the access.
-- **Keys in the Keychain.** The relay key and the cookie key are in your macOS Keychain.
-- **No telemetry.** Apple Connect calls no Figment server. It calls Cloudflare only when you choose a Cloudflare road, and an assistant's own address only to read its public name (client ID metadata document).
+- **Keys in the Keychain.** The relay key, the cookie key and the key for Figment are in your macOS Keychain.
+- **No telemetry.** Apple Connect calls no Figment server, unless you run `apple-connect pair` or choose Figment in the setup. It calls Cloudflare only when you choose a Cloudflare road, and an assistant's own address only to read its public name (client ID metadata document).
 
 ## What the relay is
 
 `relay/` is a small Cloudflare Worker that you deploy into your own Cloudflare account. It passes each request to your Mac over one connection that the Mac opens. It stores nothing and writes no logs. Read it: it is about 300 lines.
 
 Cloudflare ends the TLS connection, so Cloudflare can technically see the traffic. If you want no middle party at all, use your own address with a tunnel that ends on your Mac (`apple-connect setup`, choice 3).
+
+## With the Figment connector
+
+This part is off until you pair this Mac. Self-hosted, nothing goes through Figment.
+
+- **What passes through.** The messages, contacts, notes and reminders that your assistant reads go from your Mac through Figment's relay and servers to your assistant. They are encrypted on the way. Figment's servers can read them while they pass, and do not store them. A list of conversations stays in memory for 5 seconds, and the names of contacts for 10 minutes.
+- **What Figment stores.** Your Figment account, the name of this Mac, its app version, the apps that you left on, the hash of its key, the assistants that you allowed, and an activity list: the time, the assistant, the action and the result, without content, for 400 days. If you allow single conversations only, their ids stay with that permission. Deleted records can stay in backups for some time after that. The [privacy page](https://figment.so/privacy#own-mac) has the details.
+- **One connection, from your Mac.** Your Mac opens one connection to Figment's relay. No port is open at your home. A pairing belongs to one Figment account. Each Mac has its own key, made on that Mac. Figment gets only its SHA-256, and the relay checks the key when your Mac connects.
+- **Named reads only.** Figment can ask for the reads in [`src/figment/reads.mjs`](src/figment/reads.mjs), for the apps that you left on. This way cannot send, change or delete anything, and it cannot run a command.
+- **A pairing needs both sides.** You confirm the code on figment.so, signed in. Then your Mac shows the account and asks you. A code works once, for 10 minutes.
+- **End it on either side.** `apple-connect unpair`, or **Disconnect this Mac** on figment.so. Then the key opens nothing.
 
 ## What it does not protect against
 

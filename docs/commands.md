@@ -9,6 +9,8 @@ apple-connect send-mode ask|auto [number]
 apple-connect owner-code      make a new owner code
 apple-connect setup           choose again how the assistant reaches this Mac
 apple-connect service install|remove     start at login
+apple-connect pair            use this Mac with the Figment connector (--apps messages,notes)
+apple-connect unpair          end that
 apple-connect relay remove    delete the relay from your Cloudflare account
 apple-connect reset           delete everything Apple Connect stored on this Mac
 ```

@@ -23,78 +23,16 @@ const CLOSE_REPLACED = 4001;
  * @param {number} [options.stableMs] a connection this old resets the waits
  * @returns {{ stop(): void }}
  */
-export function startRelayClient({
-  url, secret, handle, log = () => {}, onState = () => {},
-  pingMs = 30_000, staleMs = 75_000, backoffMs = [1_000, 2_000, 5_000, 10_000, 30_000], stableMs = 60_000,
-}) {
+export function startRelayClient({ url, secret, handle, log = () => {}, ...options }) {
   if (!/^https?:\/\//i.test(url)) throw new TypeError('The relay URL must start with https://');
   if (!/^[\w.~-]+$/.test(secret)) throw new TypeError('The relay secret has characters that a header cannot carry');
-  const endpoint = `${url.replace(/^http/i, 'ws').replace(/\/+$/, '')}/__relay/connect`;
-
-  let ws;
-  let stopped = false;
-  let attempt = 0;
-  let retryTimer;
-  let stableTimer;
-  let checkTimer;
-
-  function open() {
-    onState('connecting');
-    if (stopped) return; // the callback may call stop()
-    let lastHeard;
-    const current = connect(endpoint, {
-      protocols: [PROTOCOL, `key.${secret}`],
-      onOpen() {
-        log('relay: connected');
-        lastHeard = Date.now();
-        let lastPing = lastHeard;
-        stableTimer = setTimeout(() => { attempt = 0; }, stableMs);
-        // Compares clock times, not timer lengths, so that a Mac that wakes from sleep
-        // notices the dead connection within seconds.
-        checkTimer = setInterval(() => {
-          const now = Date.now();
-          if (now - lastHeard >= staleMs) {
-            log('relay: no answer, reconnecting');
-            current.close(1000, 'stale');
-          } else if (now - lastPing >= pingMs || now < lastPing) {
-            lastPing = now;
-            current.send('ping');
-          }
-        }, Math.min(5_000, pingMs, staleMs));
-        onState('online');
-      },
-      onMessage(text) {
-        lastHeard = Date.now();
-        if (text !== 'pong') answer(current, text);
-      },
-      onError(err) {
-        if (stopped) return;
-        log(`relay: ${err.message}`);
-        if (err.status === 401) giveUp('unauthorized');
-        else if (!lastHeard) retry(); // never opened, so onClose does not follow
-      },
-      onClose(code) {
-        clearTimeout(stableTimer);
-        clearInterval(checkTimer);
-        if (stopped) return;
-        log(`relay: connection closed (${code})`);
-        if (code === CLOSE_REPLACED) giveUp('replaced');
-        else retry();
-      },
-    });
-    ws = current;
-  }
-
-  function retry() {
-    const wait = backoffMs[Math.min(attempt++, backoffMs.length - 1)];
-    retryTimer = setTimeout(open, wait);
-    onState('offline');
-  }
-
-  function giveUp(state) {
-    stopped = true;
-    onState(state);
-  }
+  return keepConnected({
+    ...options,
+    endpoint: `${url.replace(/^http/i, 'ws').replace(/\/+$/, '')}/__relay/connect`,
+    protocols: [PROTOCOL, `key.${secret}`],
+    log,
+    onText: answer,
+  });
 
   async function answer(socket, text) {
     let frame;
@@ -122,6 +60,79 @@ export function startRelayClient({
     socket.send(JSON.stringify({
       t: 'res', id: frame.id, status: response.status, headers: response.headers, body: response.body.toString('base64'),
     }));
+  }
+}
+
+// One outbound WebSocket that stays open: it pings, notices a dead connection, and connects again.
+export function keepConnected({
+  endpoint, protocols, onOpen = () => {}, onText, finalCodes = {}, log = () => {}, onState = () => {},
+  pingMs = 30_000, staleMs = 75_000, backoffMs = [1_000, 2_000, 5_000, 10_000, 30_000], stableMs = 60_000,
+}) {
+  const final = { [CLOSE_REPLACED]: 'replaced', ...finalCodes };
+  let ws;
+  let stopped = false;
+  let attempt = 0;
+  let retryTimer;
+  let stableTimer;
+  let checkTimer;
+
+  function open() {
+    onState('connecting');
+    if (stopped) return; // the callback may call stop()
+    let lastHeard;
+    const current = connect(endpoint, {
+      protocols,
+      onOpen() {
+        log('relay: connected');
+        lastHeard = Date.now();
+        let lastPing = lastHeard;
+        stableTimer = setTimeout(() => { attempt = 0; }, stableMs);
+        // Compares clock times, not timer lengths, so that a Mac that wakes from sleep
+        // notices the dead connection within seconds.
+        checkTimer = setInterval(() => {
+          const now = Date.now();
+          if (now - lastHeard >= staleMs) {
+            log('relay: no answer, reconnecting');
+            current.close(1000, 'stale');
+          } else if (now - lastPing >= pingMs || now < lastPing) {
+            lastPing = now;
+            current.send('ping');
+          }
+        }, Math.min(5_000, pingMs, staleMs));
+        onOpen(current);
+        onState('online');
+      },
+      onMessage(text) {
+        lastHeard = Date.now();
+        if (text !== 'pong') onText(current, text);
+      },
+      onError(err) {
+        if (stopped) return;
+        log(`relay: ${err.message}`);
+        if (err.status === 401) giveUp('unauthorized');
+        else if (!lastHeard) retry(); // never opened, so onClose does not follow
+      },
+      onClose(code) {
+        clearTimeout(stableTimer);
+        clearInterval(checkTimer);
+        if (stopped) return;
+        log(`relay: connection closed (${code})`);
+        if (final[code]) giveUp(final[code]);
+        else retry();
+      },
+    });
+    ws = current;
+  }
+
+  function retry() {
+    const wait = backoffMs[Math.min(attempt++, backoffMs.length - 1)];
+    retryTimer = setTimeout(open, wait);
+    onState('offline');
+  }
+
+  function giveUp(state) {
+    stopped = true;
+    onState(state);
   }
 
   open();

@@ -36,7 +36,7 @@ export function createMessages(store, region) {
 
   // [ROWID, message] for these ROWIDs, in the same order. Rows whose decoded
   // text is empty and that have no attachment are left out.
-  async function loadMessages(ids, chatId = null) {
+  async function loadMessages(ids, chatId = null, links = false) {
     if (ids.length === 0) return [];
     const col = optional(await store.columns('message'), 'm');
     const rows = await store.all(`
@@ -45,7 +45,8 @@ export function createMessages(store, region) {
         ${messageMsSql('m.date')} AS ms, m.is_from_me AS own, h.id AS handle,
         c.guid AS chatGuid, c.chat_identifier AS chatIdentifier, c.style, ifnull(m.service, c.service_name) AS service,
         ${await attachmentCountSql()} AS attachments, ifnull(${col('date_edited')}, 0) > 0 AS edited,
-        ${col('associated_message_type')} AS reaction
+        ${col('associated_message_type')} AS reaction, ${col('associated_message_guid')} AS reactionTo,
+        ${col('thread_originator_guid')} AS thread, ${col('thread_originator_part')} AS threadPart
       FROM message m
       LEFT JOIN handle h ON h.ROWID = m.handle_id
       LEFT JOIN (SELECT message_id, MIN(chat_id) AS chat_id FROM chat_message_join
@@ -72,6 +73,9 @@ export function createMessages(store, region) {
         ...(row.attachments > 0 && { attachments: row.attachments }),
         ...(row.edited === 1 && { edited: true }),
         ...(reaction && { reaction }),
+        // Which message a reaction or a reply in a thread belongs to.
+        ...(links && row.reactionTo && { associatedMessageGuid: row.reactionTo, associatedMessageType: row.reaction }),
+        ...(links && row.thread && { threadOriginatorGuid: row.thread, threadOriginatorPart: row.threadPart }),
       }]];
     });
   }
@@ -79,7 +83,7 @@ export function createMessages(store, region) {
   // Goes through matching rows, newest first, until `need` messages pass
   // `test`. The text is often only in a blob, so SQL cannot filter on it. SQL
   // gives the ordered ROWIDs; contents follow in chunks.
-  async function scan({ where, chatId, need, test = () => true, firstRows, maxRows = Infinity }) {
+  async function scan({ where, chatId, need, test = () => true, firstRows, maxRows = Infinity, links }) {
     const found = [];
     const seen = new Set();
     for (let want = Math.min(firstRows, maxRows); ; want = Math.min(want * 4, maxRows)) {
@@ -91,7 +95,7 @@ export function createMessages(store, region) {
       for (let at = 0; at < ids.length; at += CHUNK_ROWS) {
         const chunk = ids.slice(at, at + CHUNK_ROWS);
         chunk.forEach((id) => seen.add(id));
-        for (const [, message] of await loadMessages(chunk, chatId)) if (test(message)) found.push(message);
+        for (const [, message] of await loadMessages(chunk, chatId, links)) if (test(message)) found.push(message);
         if (found.length >= need) return { found, scanned: seen.size, complete: true };
       }
       if (!more) return { found, scanned: seen.size, complete: true };
@@ -138,10 +142,11 @@ export function createMessages(store, region) {
     return { where: where.join(' AND '), chatId };
   }
 
+  // `skip`: messages that must not show or count. `links`: with the ids of reactions and threads.
   async function listMessages(args = {}) {
     const page = pageArgs(args);
     const need = page.offset + page.limit + 1;
-    const { found } = await scan({ ...(await filters(args)), need, firstRows: need + 50 });
+    const { found } = await scan({ ...(await filters(args)), need, firstRows: need + 50, links: args.links, ...(args.skip && { test: (message) => !args.skip(message) }) });
     return pageOf(found.slice(page.offset), page);
   }
 
@@ -157,7 +162,8 @@ export function createMessages(store, region) {
       where: after ? `${where} AND ${after}` : where,
       chatId,
       need: page.offset + page.limit + 1,
-      test: (message) => contains(message.text),
+      test: (message) => contains(message.text) && !args.skip?.(message),
+      links: args.links,
       firstRows: MAX_SEARCH_ROWS,
       maxRows: MAX_SEARCH_ROWS,
     });
