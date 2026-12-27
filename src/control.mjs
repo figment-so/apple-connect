@@ -27,12 +27,17 @@ function applyChange(store, change) {
     store.config.ownerCode = change.ownerCode;
     store.saveConfig();
     return;
+  } else if (change.kind === 'figment') {
+    store.config.figment = change.link ?? null;
+    store.saveConfig();
+    return;
   } else throw new Error('Unknown change.');
   store.save();
 }
 
 // Runs beside the server. `reach` says how the Mac is reached now; the status command shows it.
-export async function startControl({ store, reach }) {
+// `onChange` tells the server about a change that it must act on.
+export async function startControl({ store, reach, onChange = () => {} }) {
   const key = randomToken(32);
   const server = http.createServer((request, response) => {
     const answer = (status, body) => response.writeHead(status, { 'content-type': 'application/json', connection: 'close' }).end(JSON.stringify(body));
@@ -42,7 +47,9 @@ export async function startControl({ store, reach }) {
     request.on('data', (chunk) => chunks.push(chunk));
     request.on('end', () => {
       try {
-        applyChange(store, JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        const change = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        applyChange(store, change);
+        onChange(change);
         answer(200, {});
       } catch (error) { answer(400, { error: error.message }); }
     });

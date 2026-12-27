@@ -9,6 +9,8 @@ import { createApp } from './app.mjs';
 import { createApple } from './apple/index.mjs';
 import { regionOf } from './apple/util.mjs';
 import { makeChange, runningServer, startControl } from './control.mjs';
+import { TOO_OLD, connectFigment, leave, pair, siteOf } from './figment/link.mjs';
+import { APPS } from './figment/reads.mjs';
 import { startHttp } from './http.mjs';
 import { createIcons } from './icons.mjs';
 import { hashOwnerCode, newOwnerCode } from './owner.mjs';
@@ -35,7 +37,7 @@ function parseArgs(argv) {
     if (!arg.startsWith('--')) { words.push(arg); continue; }
     const [name, inline] = arg.slice(2).split('=');
     if (inline !== undefined) flags[name] = inline;
-    else if (argv[index + 1] !== undefined && !argv[index + 1].startsWith('--') && ['port', 'public-url', 'mode', 'name'].includes(name)) flags[name] = argv[index += 1];
+    else if (argv[index + 1] !== undefined && !argv[index + 1].startsWith('--') && ['port', 'public-url', 'mode', 'name', 'apps'].includes(name)) flags[name] = argv[index += 1];
     else flags[name] = true;
   }
   return { flags, words };
@@ -99,10 +101,10 @@ async function showSendAccess(apple) {
   out(result ? `  Sending ✗   ${result.message}` : '  Sending ✓');
 }
 
-async function accessStep(apple, flags) {
-  out(bold('1/3  Access to your apps'));
+async function accessStep(apple, flags, { title = '1/3  Access to your apps', sending = true } = {}) {
+  out(bold(title));
   const { blocked } = await showAccess(apple);
-  if (!blocked) { await showSendAccess(apple); return true; }
+  if (!blocked) { if (sending) await showSendAccess(apple); return true; }
   out(`  Turn on Full Disk Access for ${terminalName()}. I opened the Settings page.`);
   out('  Then quit this terminal app, open it again, and run this command again.');
   if (!flags.yes) execFile('/usr/bin/open', ['x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'], () => {});
@@ -118,13 +120,17 @@ const MODES = {
   custom: 'My own address (tunnel or domain)',
   local: 'Only assistants on this Mac (Codex, Claude Code)',
 };
+const FIGMENT = 'Your Figment account, free: one connector for all assistants. What they read passes through Figment';
 
 async function reachStep(store, secrets, flags) {
   out(bold('2/3  How does your assistant reach this Mac?'));
   let mode = flags.mode;
+  if (mode === 'figment') return mode;
   if (!MODES[mode]) {
     Object.values(MODES).forEach((label, index) => out(`  ${index + 1}  ${label}${index === 0 ? dim('  (recommended)') : ''}`));
-    const picked = await ask('  Choose 1-4 [1]: ', '1');
+    out(`  5  ${FIGMENT}`);
+    const picked = await ask('  Choose 1-5 [1]: ', '1');
+    if (picked === '5') return 'figment';
     mode = Object.keys(MODES)[Number(picked) - 1] ?? 'relay';
   }
   store.config.mode = mode;
@@ -147,6 +153,7 @@ async function reachStep(store, secrets, flags) {
     throw new Error('"Try now" needs Cloudflare\'s tunnel tool. Install it with: brew install cloudflared');
   }
   store.saveConfig();
+  return mode;
 }
 
 const which = (name) => new Promise((resolve) => execFile('/usr/bin/which', [name], (error, stdout) => resolve(error ? null : stdout.trim())));
@@ -167,16 +174,93 @@ async function newCode(save) {
 async function setup(flags, own) {
   own ??= await ownContext();
   const { store, secrets, apple } = own;
-  out(`${bold('Apple Connect')} ${dim(`${VERSION}, by Figment. Runs on this Mac. Nothing goes to Figment.`)}`);
+  out(`${bold('Apple Connect')} ${dim(`${VERSION}, by Figment. Runs on this Mac. Nothing goes to Figment, unless you choose that.`)}`);
   out();
   store.config.port ??= Number(flags.port) || DEFAULT_PORT;
   if (!(await accessStep(apple, flags))) return;
   out();
-  await reachStep(store, secrets, flags);
+  if (await reachStep(store, secrets, flags) === 'figment') {
+    const link = await pairStep(secrets, store.config.figment, flags);
+    if (!link) return;
+    Object.assign(store.config, { figment: link, mode: null, publicUrl: null });
+    store.saveConfig();
+    out();
+    await start(flags, own);
+    return;
+  }
   out();
   await ownerStep(store);
   out();
   await start(flags, own);
+}
+
+// --- optional: this Mac behind the Figment connector ---
+
+const macName = () => {
+  try { return execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim(); } catch { return 'Mac'; }
+};
+
+// Pairs this Mac and keeps its key in the Keychain. Returns the new pairing, or null.
+async function pairStep(secrets, old, flags) {
+  const all = APPS.join(', ');
+  const picked = typeof flags.apps === 'string' ? flags.apps : await ask(`  Which apps may be read? Enter for all (${all}): `, all);
+  const apps = picked.split(/[\s,]+/).filter(Boolean).map((app) => app.toLowerCase());
+  if (!apps.length || apps.some((app) => !APPS.includes(app))) throw new Error(`The apps are: ${all}`);
+  out(dim('  What your assistant asks for passes through Figment. It is never stored.'));
+  const oldKey = old && secrets.get('figment-key');
+  const result = await pair({
+    site: siteOf(), name: macName(), apps, waitMs: Number(process.env.APPLE_CONNECT_PAIR_WAIT_MS) || undefined,
+    show({ code, page }) {
+      out(`  Your code: ${bold(code)}`);
+      out(`  Confirm it here, signed in to Figment: ${page}`);
+      if (!flags['no-open'] && process.stdin.isTTY) execFile('/usr/bin/open', [page], () => {});
+    },
+    confirm: async (account) => flags.yes || /^y(es)?$/i.test(await ask(`  Connect this Mac to the Figment account ${bold(account)}? y/n: `)),
+  });
+  if (result.denied) { out('  You denied this Mac on figment.so. Nothing changed.'); return null; }
+  if (result.refused) { out('  Not connected. Nothing changed.'); return null; }
+  try { secrets.set('figment-key', result.key); } catch (error) {
+    await leave(result.link, result.key).catch(() => {});
+    throw error;
+  }
+  if (oldKey) await leave(old, oldKey).catch(() => {}); // the pairing before this one, when it was another account
+  out(`  Paired with ${result.link.account}.`);
+  return result.link;
+}
+
+async function pairCommand(flags) {
+  const { store, secrets, apple } = context();
+  if (!(await accessStep(apple, flags, { title: 'Access to your apps', sending: false }))) return;
+  out();
+  out(bold('Pair this Mac with your Figment account'));
+  const link = await pairStep(secrets, store.config.figment, flags);
+  if (!link) return;
+  await makeChange(store.dir, { kind: 'figment', link });
+  if (await runningServer(store.dir)) { out('  Apple Connect already runs on this Mac and is now connected.'); return; }
+  out();
+  if (!flags['no-start']) await start(flags);
+}
+
+async function unpair() {
+  const { store, secrets } = context();
+  if (!store.config.figment) { out('This Mac is not paired with Figment.'); return; }
+  const told = await tellFigment(store, secrets);
+  secrets.delete('figment-key');
+  await makeChange(store.dir, { kind: 'figment', link: null });
+  out(told ? 'This Mac is no longer paired. Figment cannot reach it.' : `The key is gone from this Mac, so Figment cannot reach it. Figment did not answer: also press "Disconnect this Mac" on ${store.config.figment.site}/icloud/pair`);
+}
+// True when Figment ended the pairing, or had ended it already.
+async function tellFigment(store, secrets) {
+  const key = secrets.get('figment-key');
+  return Boolean(key) && leave(store.config.figment, key).then(() => true, (error) => error.code === 'invalid_token');
+}
+
+function printFigment(link) {
+  out();
+  out(`${bold('Ready.')} This Mac is connected to Figment (${link.account}): ${link.apps.join(', ')}.`);
+  out('  Add the Figment connector to your assistant and press Allow. How: https://figment.so/icloud/add');
+  out(dim('  Keep this window open and the Mac on. Or start it at login: apple-connect service install'));
+  out();
 }
 
 // --- start ---
@@ -226,23 +310,50 @@ const logFileOf = (store) => path.join(store.dir, 'apple-connect.log');
 async function start(flags, own) {
   own ??= await ownContext();
   const { store, secrets, apple } = own;
-  if (!store.config.mode && !flags.try) return setup(flags, own);
-  if (!store.config.ownerCode) await ownerStep(store);
+  const server = Boolean(store.config.mode || flags.try); // false: only the Figment connector uses this Mac
+  if (!server && !store.config.figment) return setup(flags, own);
+  if (server && !store.config.ownerCode) await ownerStep(store);
   // How the Mac is reached in this run. --try and --port do not change the saved setup.
   const reach = {
-    mode: flags.try ? 'try' : store.config.mode, publicUrl: flags.try ? null : store.config.publicUrl ?? null,
+    mode: flags.try ? 'try' : store.config.mode ?? null, publicUrl: flags.try ? null : store.config.publicUrl ?? null,
     port: Number(flags.port) || store.config.port || DEFAULT_PORT,
   };
   if (reach.mode === 'try') reach.publicUrl = null; // known when the tunnel is up
   const log = (line) => out(dim(`${new Date().toLocaleTimeString()}  ${line}`));
-  const app = createApp({ reach, store, secrets, apple, icons: createIcons({ dir: path.join(store.dir, 'icons') }), notify, log });
-
   let http;
-  try { http = await startHttp({ handle: app.handle, port: reach.port, behindCloudflare: reach.mode === 'try' }); } catch (error) {
-    if (error.code === 'EADDRINUSE') throw new Error(`Another program uses port ${reach.port}. Choose one: apple-connect start --port <number>`);
-    throw error;
+  let app;
+  if (server) {
+    app = createApp({ reach, store, secrets, apple, icons: createIcons({ dir: path.join(store.dir, 'icons') }), notify, log });
+    try { http = await startHttp({ handle: app.handle, port: reach.port, behindCloudflare: reach.mode === 'try' }); } catch (error) {
+      if (error.code === 'EADDRINUSE') throw new Error(`Another program uses port ${reach.port}. Choose one: apple-connect start --port <number>`);
+      throw error;
+    }
   }
-  const control = await startControl({ store, reach });
+  // The connection to Figment, when this Mac is paired. A pairing that changes while this runs starts it again.
+  let figment;
+  const joinFigment = () => {
+    figment?.stop();
+    figment = undefined;
+    reach.figment = null;
+    const link = store.config.figment;
+    const key = link && secrets.get('figment-key');
+    if (!link) return;
+    reach.figment = 'offline';
+    if (!key) { reach.figment = 'unpaired'; log('The key for Figment is not in the Keychain. Run: apple-connect pair'); return; }
+    let shown = false;
+    figment = connectFigment({
+      link, key, apple, log,
+      onState(state) {
+        if (state === 'update') { log(TOO_OLD); return; }
+        if (state === 'online') { if (shown) log('Connected to Figment.'); else { shown = true; printFigment(link); } }
+        if (state === 'offline' && reach.figment === 'online') log('Lost the connection to Figment. Trying again.');
+        if (state === 'unpaired') log('This Mac is no longer paired with Figment. Pair it again: apple-connect pair');
+        if (state === 'replaced') log('Another copy of Apple Connect took this pairing. This one stopped.');
+        reach.figment = state;
+      },
+    });
+  };
+  const control = await startControl({ store, reach, onChange: (change) => { if (change.kind === 'figment') joinFigment(); } });
   const tidy = () => { try { store.sweep(); capLog(logFileOf(store)); } catch (error) { log(`tidy failed: ${error.message}`); } };
   tidy();
   setInterval(tidy, MINUTE).unref();
@@ -250,6 +361,7 @@ async function start(flags, own) {
   const awake = spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });
   const children = [awake];
   let relay;
+  if (store.config.figment) { if (!server) out(dim('Connecting to Figment...')); joinFigment(); }
 
   if (reach.mode === 'relay') {
     // The link comes when the relay answers: a new workers.dev name needs some minutes before it works.
@@ -273,15 +385,16 @@ async function start(flags, own) {
     if (!(await which('cloudflared'))) throw new Error('"Try now" needs Cloudflare\'s tunnel tool. Install it with: brew install cloudflared');
     out(dim('Opening a trial tunnel...'));
     children.push(startQuickTunnel(http.port, (url) => { reach.publicUrl = url; printLink(reach); }, log));
-  } else {
+  } else if (server) {
     printLink(reach);
   }
 
   const stop = async () => {
     relay?.stop();
+    figment?.stop();
     for (const child of children) child.kill();
     await control.close();
-    await http.close();
+    await http?.close();
     process.exit(0);
   };
   process.on('SIGINT', stop);
@@ -328,9 +441,15 @@ async function status() {
   const { store, apple } = context();
   const live = await runningServer(store.dir);
   const reach = live ?? { ...store.config, port: store.config.port ?? DEFAULT_PORT };
-  if (!reach.mode) { out('Not set up yet. Run: apple-connect'); return; }
+  const link = store.config.figment;
+  if (!reach.mode && !link) { out('Not set up yet. Run: apple-connect'); return; }
   out(`${bold('Apple Connect')} ${VERSION}`);
   await showAccess(apple);
+  if (link) {
+    const state = { online: 'connected', offline: 'not connected now', unpaired: 'no longer paired. Run: apple-connect pair', replaced: 'another copy took this pairing' }[live?.figment] ?? 'not running';
+    out(`  Figment: ${link.account}, ${link.apps.join(', ')}; ${state}`);
+  }
+  if (!reach.mode) { if (!live) out('  Start it with: apple-connect start'); return; }
   const base = reach.publicUrl ?? (reach.mode === 'try' ? null : `http://localhost:${reach.port}`);
   out(`  Link: ${base ? `${base}/mcp` : 'new at each start'}  ${dim(`(${MODES[reach.mode]})`)}`);
   out(`  Server on this Mac: ${live ? 'running' : 'not running. Start it with: apple-connect start'}`);
@@ -351,7 +470,7 @@ async function service(words) {
     return;
   }
   if (words[0] !== 'install') throw new Error('Use: apple-connect service install|remove');
-  if (!store.config.mode) throw new Error('Run the setup first: apple-connect');
+  if (!store.config.mode && !store.config.figment) throw new Error('Run the setup first: apple-connect');
   if (store.config.mode === 'try') throw new Error('The trial address changes at each start. Choose a fixed one first: apple-connect setup');
   if (!store.own()) throw new Error(RUNS_ALREADY); // two copies cannot run; launchd would start the second one again and again
   store.release();
@@ -396,8 +515,9 @@ async function reset() {
   const { store, secrets } = await ownContext();
   const answer = await ask(`Delete all Apple Connect settings and bots on this Mac (${store.dir})? Type yes: `);
   if (answer !== 'yes') { out('Nothing changed.'); return; }
+  if (store.config.figment) await tellFigment(store, secrets);
   fs.rmSync(store.dir, { recursive: true, force: true });
-  if (secrets.kind === 'keychain') for (const name of ['cookie-key', 'relay-secret']) secrets.delete(name);
+  if (secrets.kind === 'keychain') for (const name of ['cookie-key', 'relay-secret', 'figment-key']) secrets.delete(name);
   out('Done. Your Cloudflare relay, if you made one, is removed with: apple-connect relay remove (before the reset), or in the Cloudflare dashboard.');
 }
 
@@ -411,6 +531,8 @@ const HELP = `Apple Connect ${VERSION}: your assistant reads and sends iMessage 
   apple-connect owner-code      make a new owner code
   apple-connect setup           choose again how the assistant reaches this Mac
   apple-connect service install|remove     start at login
+  apple-connect pair            use this Mac with the Figment connector  (--apps messages,notes)
+  apple-connect unpair          end that
   apple-connect relay remove    delete the relay from your Cloudflare account
   apple-connect reset           delete everything Apple Connect stored on this Mac
 
@@ -434,6 +556,8 @@ export async function main(argv) {
     case 'service': return service(rest);
     case 'relay': return relay(rest, flags);
     case 'reset': return reset();
+    case 'pair': return pairCommand(flags);
+    case 'unpair': return unpair();
     default: throw new Error(`Unknown command: ${command}. See: apple-connect help`);
   }
 }

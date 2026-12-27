@@ -17,6 +17,14 @@ Assistant's cloud ──https──> your address ──> relay or tunnel ──
 3. **Allow.** The assistant opens the Allow page, which your Mac serves. You choose apps and the sending mode, type your owner code, press Allow. The assistant gets a token for those apps only.
 4. **Send.** With *Ask me each time*, the assistant gets a link instead of a send. You open it, read the message, press Send.
 
+## The Figment connector (optional)
+
+```
+Assistant's cloud ──https──> figment.so ──> Figment's relay ──> Apple Connect on your Mac ──> Messages, Contacts, Notes, Reminders
+```
+
+After `apple-connect pair`, your Mac opens one connection to Figment's relay. Your assistant uses the Figment connector, and you press Allow on figment.so. Figment asks your Mac for named reads ([`src/figment/reads.mjs`](../src/figment/reads.mjs)); your Mac answers for the apps that you left on. It can run beside your own server or alone. What passes through Figment: [SECURITY.md](../SECURITY.md#with-the-figment-connector).
+
 ## The Cloudflare relay
 
 Your Mac is behind your home router, so the internet cannot call it. The relay is a Cloudflare Worker in **your** account. Your Mac opens one connection to it and keeps it open. The relay passes each request down that connection and the answer back. It stores nothing. The code is in [`relay/`](../relay).
