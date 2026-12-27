@@ -30,7 +30,7 @@ You choose the apps for each assistant on the Allow page.
 | Passes through | Your own Cloudflare account, tunnel or computer | Figment |
 | Can do | Read and send | Read |
 
-**Easy:** your messages pass through Figment, and Figment does not store what your assistant reads.
+**Easy:** your messages pass through Figment on the way to your assistant. They are never stored.
 **Private:** nothing goes through Figment.
 
 ### Use the Figment connector
@@ -43,7 +43,7 @@ It answers while your Mac is awake and Apple Connect runs, up to 2,000 requests 
 
 ## Who sees what
 
-- **Figment:** nothing in the private way. No Figment server, no account, no telemetry. With `apple-connect pair`: what your assistant reads passes through Figment's servers in readable form ([details](SECURITY.md#with-the-figment-connector)).
+- **Figment:** nothing in the private way. No Figment server, no account, no telemetry. With `apple-connect pair`: what your assistant asks for passes through Figment over an encrypted connection. Figment doesn't store it, log it, or read it ([details](SECURITY.md#with-the-figment-connector)).
 - **Cloudflare:** in the private way, requests pass through your own free Cloudflare account, which gives your Mac its address. With the Figment connector, they pass through Figment's Cloudflare account.
 - **Your assistant's company:** what the assistant reads and writes, as with any connector.
 

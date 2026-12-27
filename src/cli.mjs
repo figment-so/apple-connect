@@ -206,7 +206,7 @@ async function pairStep(secrets, old, flags) {
   const picked = typeof flags.apps === 'string' ? flags.apps : await ask(`  Which apps may be read? Enter for all (${all}): `, all);
   const apps = picked.split(/[\s,]+/).filter(Boolean).map((app) => app.toLowerCase());
   if (!apps.length || apps.some((app) => !APPS.includes(app))) throw new Error(`The apps are: ${all}`);
-  out(dim('  What your assistant reads passes through Figment. Figment does not store it.'));
+  out(dim('  What your assistant asks for passes through Figment. It is never stored.'));
   const oldKey = old && secrets.get('figment-key');
   const result = await pair({
     site: siteOf(), name: macName(), apps, waitMs: Number(process.env.APPLE_CONNECT_PAIR_WAIT_MS) || undefined,
