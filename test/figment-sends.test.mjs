@@ -50,6 +50,15 @@ test('the same message two times at once is one message', async () => {
   assert.equal(sent.length, 1);
 });
 
+test('each answer about a waiting message says if the person is new, also a repeat and two calls at once', async () => {
+  const { sends, sent } = mac();
+  for (const [chatGuid, newConversation] of [['iMessage;-;+15550100009', true], [CHAT, false]]) {
+    const hold = () => sends.hold({ chatGuid, text: 'Hi' }, `k${newConversation}`);
+    for (const answer of [...await Promise.all([hold(), hold(), hold()]), await hold()]) assert.deepEqual(answer, { state: 'held', newConversation });
+  }
+  assert.equal(sent.length, 0);
+});
+
 test('no, no answer, or an unknown key: nothing goes out and the text is deleted', async () => {
   const { sends, sent, store, later } = mac();
   await sends.hold({ chatGuid: CHAT, text: 'Secret one' }, 'no');

@@ -59,7 +59,10 @@ export function createSends({ apple, store, clock = Date.now, notify = () => {},
       const known = recordOf(key);
       if (known) {
         const same = [{ chatGuid }, ...(toPerson ? [toPerson] : [])].some((target) => hashOf(target, text) === known.hash);
-        return same ? now(key) : notSent('idempotency_conflict');
+        if (!same) return notSent('idempotency_conflict');
+        const answer = await now(key);
+        // Each answer says it: Figment checks the owner's setting for new people with this. Not saved: new.
+        return answer.state === 'held' ? { ...answer, newConversation: known.isNew !== false } : answer;
       }
       if (tooManyChats(chatGuid)) return notSent('daily_chats');
       let done;
@@ -78,7 +81,7 @@ export function createSends({ apple, store, clock = Date.now, notify = () => {},
       const answer = await now(key), record = recordOf(key);
       if (answer.state !== 'held') return answer;
       const { name, people } = record.recipient;
-      return { state: 'held', chatGuid: record.asked, text: record.text, name, newConversation: record.isNew === true,
+      return { state: 'held', chatGuid: record.asked, text: record.text, name, newConversation: record.isNew !== false,
         recipients: people.map((one) => (one.name ? `${one.name} (${one.address})` : one.address)) };
     },
     // `stillWanted`: asks the relay if Figment still waits for this send. A Mac that slept in between must not send late.
