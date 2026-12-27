@@ -1,0 +1,18 @@
+{
+  "name": "@figment-so/apple-connect",
+  "version": "0.1.0",
+  "description": "Give your AI assistant access to iMessage, Contacts, Notes and Reminders from your own Mac. Self-hosted Apple Connect by Figment.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": { "apple-connect": "bin/apple-connect.mjs" },
+  "engines": { "node": ">=18.17" },
+  "os": ["darwin"],
+  "files": ["bin", "src", "relay", "assets", "LICENSE", "NOTICE", "README.md", "SECURITY.md"],
+  "scripts": {
+    "test": "node --test test/*.test.mjs test/apple/*.test.mjs",
+    "test:relay": "cd relay && npm install --no-audit --no-fund && npm test"
+  },
+  "repository": { "type": "git", "url": "git+https://github.com/figment-so/apple-connect.git" },
+  "homepage": "https://figment.so",
+  "keywords": ["mcp", "imessage", "apple", "self-hosted", "ai-agents", "cloudflare"]
+}

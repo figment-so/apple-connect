@@ -1,0 +1,73 @@
+<p align="center"><img src="assets/figment-logo.svg" width="56" alt="Figment"></p>
+<h1 align="center">Apple Connect</h1>
+<p align="center">Give your AI assistant your iMessage, Contacts, Notes and Reminders.<br>From your own Mac. Nothing goes to Figment.</p>
+
+```sh
+npx github:figment-so/apple-connect
+```
+
+Choose how your assistant reaches your Mac. Paste one link into Claude, ChatGPT, Grok or Codex. Press **Allow**.
+
+<p align="center"><img src="docs/allow-page.png" width="300" alt="The Allow page, served from your Mac"></p>
+
+> **Want it always on, without your own Mac?** The hosted version is [Apple Connect on figment.so](https://figment.so/icloud), $39 a month.
+> Or run this project on a [Dedicated Figment Mac](docs/figment-mac.md).
+
+## What your assistant can do
+
+- Read and search your iMessage and SMS history.
+- Send messages. You approve each one, or you turn on **Send without asking**.
+- Read your Contacts, Notes and Reminders.
+
+You choose the apps for each assistant on the Allow page.
+
+## Who sees what
+
+- **Figment:** nothing. No Figment server, no account, no telemetry.
+- **Cloudflare:** requests pass through your own free Cloudflare account, which gives your Mac its address.
+- **Your assistant's company:** what the assistant reads and writes, as with any connector.
+
+[How it works, in detail](docs/how-it-works.md)
+
+## Connect your assistant
+
+The setup prints your link. It ends in `/mcp`.
+
+| Assistant | Where the link goes |
+|---|---|
+| Claude | Customize → Connectors → Add custom connector |
+| ChatGPT | Plugins → + → Add custom MCP server |
+| Grok | grok.com/connectors → New Connector → Custom |
+| Grok Bot | In a chat, on phone or computer: send it the message that the setup prints. It adds the server and gives you the sign-in link |
+| Codex | `codex mcp add apple --url <link>` then `codex mcp login apple` |
+| Claude Code | `claude mcp add --transport http apple <link>` then `/mcp` |
+
+Then press **Allow** on the page from your Mac and type your owner code.
+
+Codex and Claude Code on the same Mac need no Cloudflare account: choose **Only assistants on this Mac**.
+
+## Self-hosted or hosted
+
+| | Self-hosted (this project) | [Hosted Apple Connect](https://figment.so/icloud) |
+|---|---|---|
+| Price | Free | $39 a month |
+| Mac | Yours, on and awake | None needed |
+| Setup | One command | Sign in on a web page |
+| Always on | When your Mac is | Yes |
+| Tools | 18 tools | The same 18, plus attachments and webhooks |
+
+The 18 tools have the same names and the same inputs on both.
+
+## Good to know
+
+- You need a Mac that is signed in to Messages, macOS 15 or newer, and Node 18.17 or newer. The Cloudflare road needs Node 22.19.
+- The setup asks for one switch: Full Disk Access for your terminal. Then macOS asks once if your terminal may control Messages.
+- A phone number needs its country code, for example +39 347 123 4567. In the US and Canada a 10-digit number works too. In other countries a local number works only for a person you already have a conversation with.
+- Your assistant gets a contact's name for a phone number only when the number is certainly that contact's. Save contacts with "+" and the country code, for example +44 7700 900123, and the name shows.
+- A new Cloudflare account gets its address at the first setup. It can take some minutes before the address works. The setup shows your link when it does.
+- Keep the Mac on and plugged in. Apple Connect keeps it awake while it runs.
+- [Commands](docs/commands.md) · [Security](SECURITY.md) · [How it works](docs/how-it-works.md) · [On a Figment Mac](docs/figment-mac.md)
+
+## Licence
+
+[Apache-2.0](LICENSE). Made by [Figment](https://figment.so).

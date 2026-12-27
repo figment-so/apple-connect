@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "apple-connect",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-17",
+
+  // The address is https://<name>.<your subdomain>.workers.dev. No other routes.
+  "workers_dev": true,
+  "preview_urls": false,
+
+  // One Durable Object holds the connection to the Mac.
+  "durable_objects": {
+    "bindings": [{ "name": "MAC_RELAY", "class_name": "MacRelay" }]
+  },
+  // The Workers Free plan needs the SQLite-backed kind. The relay never writes to it.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MacRelay"] }],
+
+  // No request logs.
+  "observability": { "enabled": false }
+}
