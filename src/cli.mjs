@@ -212,7 +212,7 @@ async function pairStep(secrets, apple, old, flags) {
     else if (!flags.yes) send = !/^n/i.test(await ask('  May it also send messages? You choose on figment.so if each one needs your approval. y/n [y]: ', process.stdin.isTTY ? 'y' : 'n'));
     if (send) await showSendAccess(apple);
   }
-  out(dim('  What your assistant reads and sends passes through Figment. Figment does not store what it reads.'));
+  out(dim(`  What your assistant asks for passes through Figment. It is never stored.${send ? ' A message to send is kept encrypted there for about a day, so you can approve it.' : ''}`));
   const oldKey = old && secrets.get('figment-key');
   const result = await pair({
     site: siteOf(), name: macName(), apps, send, waitMs: Number(process.env.APPLE_CONNECT_PAIR_WAIT_MS) || undefined,

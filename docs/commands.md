@@ -11,6 +11,7 @@ apple-connect setup           choose again how the assistant reaches this Mac
 apple-connect service install|remove     start at login
 apple-connect pair            use this Mac with the Figment connector (--apps messages,notes)
 apple-connect unpair          end that
+apple-connect figment-sending on|off     may assistants send messages through it
 apple-connect relay remove    delete the relay from your Cloudflare account
 apple-connect reset           delete everything Apple Connect stored on this Mac
 ```
