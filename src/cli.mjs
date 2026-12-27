@@ -37,7 +37,7 @@ function parseArgs(argv) {
     if (!arg.startsWith('--')) { words.push(arg); continue; }
     const [name, inline] = arg.slice(2).split('=');
     if (inline !== undefined) flags[name] = inline;
-    else if (argv[index + 1] !== undefined && !argv[index + 1].startsWith('--') && ['port', 'public-url', 'mode', 'name', 'apps'].includes(name)) flags[name] = argv[index += 1];
+    else if (argv[index + 1] !== undefined && !argv[index + 1].startsWith('--') && ['port', 'public-url', 'mode', 'name', 'apps', 'sending'].includes(name)) flags[name] = argv[index += 1];
     else flags[name] = true;
   }
   return { flags, words };
@@ -180,7 +180,7 @@ async function setup(flags, own) {
   if (!(await accessStep(apple, flags))) return;
   out();
   if (await reachStep(store, secrets, flags) === 'figment') {
-    const link = await pairStep(secrets, store.config.figment, flags);
+    const link = await pairStep(secrets, own.apple, store.config.figment, flags);
     if (!link) return;
     Object.assign(store.config, { figment: link, mode: null, publicUrl: null });
     store.saveConfig();
@@ -201,15 +201,21 @@ const macName = () => {
 };
 
 // Pairs this Mac and keeps its key in the Keychain. Returns the new pairing, or null.
-async function pairStep(secrets, old, flags) {
+async function pairStep(secrets, apple, old, flags) {
   const all = APPS.join(', ');
   const picked = typeof flags.apps === 'string' ? flags.apps : await ask(`  Which apps may be read? Enter for all (${all}): `, all);
   const apps = picked.split(/[\s,]+/).filter(Boolean).map((app) => app.toLowerCase());
   if (!apps.length || apps.some((app) => !APPS.includes(app))) throw new Error(`The apps are: ${all}`);
-  out(dim('  What your assistant reads passes through Figment. Figment does not store it.'));
+  let send = false;
+  if (apps.includes('messages')) {
+    if (flags.sending !== undefined) send = onOff(flags.sending);
+    else if (!flags.yes) send = !/^n/i.test(await ask('  May it also send messages? You choose on figment.so if each one needs your approval. y/n [y]: ', process.stdin.isTTY ? 'y' : 'n'));
+    if (send) await showSendAccess(apple);
+  }
+  out(dim('  What your assistant reads and sends passes through Figment. Figment does not store what it reads.'));
   const oldKey = old && secrets.get('figment-key');
   const result = await pair({
-    site: siteOf(), name: macName(), apps, waitMs: Number(process.env.APPLE_CONNECT_PAIR_WAIT_MS) || undefined,
+    site: siteOf(), name: macName(), apps, send, waitMs: Number(process.env.APPLE_CONNECT_PAIR_WAIT_MS) || undefined,
     show({ code, page }) {
       out(`  Your code: ${bold(code)}`);
       out(`  Confirm it here, signed in to Figment: ${page}`);
@@ -233,12 +239,25 @@ async function pairCommand(flags) {
   if (!(await accessStep(apple, flags, { title: 'Access to your apps', sending: false }))) return;
   out();
   out(bold('Pair this Mac with your Figment account'));
-  const link = await pairStep(secrets, store.config.figment, flags);
+  const link = await pairStep(secrets, apple, store.config.figment, flags);
   if (!link) return;
   await makeChange(store.dir, { kind: 'figment', link });
   if (await runningServer(store.dir)) { out('  Apple Connect already runs on this Mac and is now connected.'); return; }
   out();
   if (!flags['no-start']) await start(flags);
+}
+
+const onOff = (word) => { if (!['on', 'off'].includes(word)) throw new Error('Use: on or off'); return word === 'on'; };
+
+async function figmentSending(words) {
+  const send = onOff(words[0]);
+  const { store, apple } = context();
+  const link = store.config.figment;
+  if (!link) throw new Error('This Mac is not paired with Figment. Run: apple-connect pair');
+  if (send && !link.apps.includes('messages')) throw new Error('Messages is off for Figment on this Mac. Pair it again with Messages: apple-connect pair');
+  if (send) await showSendAccess(apple);
+  await makeChange(store.dir, { kind: 'figment', link: { ...link, send } });
+  out(send ? 'Your assistants can send through Figment when you allow it there.' : 'Nothing can be sent through Figment from this Mac.');
 }
 
 async function unpair() {
@@ -257,7 +276,7 @@ async function tellFigment(store, secrets) {
 
 function printFigment(link) {
   out();
-  out(`${bold('Ready.')} This Mac is connected to Figment (${link.account}): ${link.apps.join(', ')}.`);
+  out(`${bold('Ready.')} This Mac is connected to Figment (${link.account}): ${link.apps.join(', ')}; sending ${link.send ? 'on' : 'off'}.`);
   out('  Add the Figment connector to your assistant and press Allow. How: https://figment.so/icloud/add');
   out(dim('  Keep this window open and the Mac on. Or start it at login: apple-connect service install'));
   out();
@@ -342,7 +361,7 @@ async function start(flags, own) {
     if (!key) { reach.figment = 'unpaired'; log('The key for Figment is not in the Keychain. Run: apple-connect pair'); return; }
     let shown = false;
     figment = connectFigment({
-      link, key, apple, log,
+      link, key, apple, store, log,
       onState(state) {
         if (state === 'update') { log(TOO_OLD); return; }
         if (state === 'online') { if (shown) log('Connected to Figment.'); else { shown = true; printFigment(link); } }
@@ -447,7 +466,7 @@ async function status() {
   await showAccess(apple);
   if (link) {
     const state = { online: 'connected', offline: 'not connected now', unpaired: 'no longer paired. Run: apple-connect pair', replaced: 'another copy took this pairing' }[live?.figment] ?? 'not running';
-    out(`  Figment: ${link.account}, ${link.apps.join(', ')}; ${state}`);
+    out(`  Figment: ${link.account}, ${link.apps.join(', ')}; sending ${link.send ? 'on' : 'off'}; ${state}`);
   }
   if (!reach.mode) { if (!live) out('  Start it with: apple-connect start'); return; }
   const base = reach.publicUrl ?? (reach.mode === 'try' ? null : `http://localhost:${reach.port}`);
@@ -533,6 +552,7 @@ const HELP = `Apple Connect ${VERSION}: your assistant reads and sends iMessage 
   apple-connect service install|remove     start at login
   apple-connect pair            use this Mac with the Figment connector  (--apps messages,notes)
   apple-connect unpair          end that
+  apple-connect figment-sending on|off     may assistants send through it
   apple-connect relay remove    delete the relay from your Cloudflare account
   apple-connect reset           delete everything Apple Connect stored on this Mac
 
@@ -558,6 +578,7 @@ export async function main(argv) {
     case 'reset': return reset();
     case 'pair': return pairCommand(flags);
     case 'unpair': return unpair();
+    case 'figment-sending': return figmentSending(rest);
     default: throw new Error(`Unknown command: ${command}. See: apple-connect help`);
   }
 }

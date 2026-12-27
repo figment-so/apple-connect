@@ -1,6 +1,6 @@
 // Optional: the reads that figment.so may ask from this Mac, when its owner paired it (link.mjs).
 // It maps each named read to the same read-only readers that the self-hosted server uses. Nothing here
-// can send, change or delete anything, and there is no general "run this" operation.
+// can send, change or delete anything, and there is no general "run this" operation. Sending is in sends.mjs.
 import { AppleError } from '../apple/index.mjs';
 
 export const APPS = ['messages', 'contacts', 'notes', 'reminders'];
