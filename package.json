@@ -1,6 +1,6 @@
 {
   "name": "@figment-so/apple-connect",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Give your AI assistant access to iMessage, Contacts, Notes and Reminders from your own Mac. Self-hosted Apple Connect by Figment.",
   "license": "Apache-2.0",
   "type": "module",
