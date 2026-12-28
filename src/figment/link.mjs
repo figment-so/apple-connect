@@ -3,14 +3,17 @@
 //
 // - Pairing: this Mac shows a code, you confirm it on figment.so, and this Mac asks once more before it connects.
 // - The key of this Mac is made here and stays here. figment.so gets only its SHA-256.
-// - One outbound connection. Figment can ask for the named reads in reads.mjs, for the apps that you left on.
+// - One outbound connection. Figment can ask for the named reads in reads.mjs, for the apps that you left on,
+//   and for the operations in sends.mjs, only when you turned sending on. A message that waits for you stays on this Mac.
 import crypto from 'node:crypto';
 import { keepConnected } from '../relay-client.mjs';
 import { VERSION, sha256 } from '../util.mjs';
 import { APPS, createReads } from './reads.mjs';
+import { SENDS, createSends } from './sends.mjs';
 
 export const PROTOCOL = 1;
 const SOCKET_PROTOCOL = 'apple-connect-own-mac.v1';
+const GO_WAIT_MS = 10_000;
 export const UPDATE = 'npm install -g github:figment-so/apple-connect';
 export const TOO_OLD = `This version (${VERSION}) is too old for Figment. Update it: ${UPDATE}`;
 
@@ -47,7 +50,7 @@ async function post(site, action, body) {
  * Pairs this Mac. `show({ code, page })` shows the code; `confirm(account)` asks the person here.
  * Returns what start() needs, and the key for the Keychain, or null when a person said no.
  */
-export async function pair({ site, name, apps, show, confirm, waitMs }) {
+export async function pair({ site, name, apps, send = false, show, confirm, waitMs }) {
   const started = await post(site, 'start', { name, app: VERSION, protocol: PROTOCOL });
   show({ code: started.code, page: `${site}/icloud/pair?code=${started.code}` });
   let answer;
@@ -63,14 +66,36 @@ export async function pair({ site, name, apps, show, confirm, waitMs }) {
   // The same request again is safe: Figment knows it by the key.
   const made = await finish().catch((error) => { if (error.code === 'no_answer') return finish(); throw error; });
   if (!/^mac_[a-f0-9]{32}$/.test(made.macId) || !/^con_own_[a-f0-9-]{36}$/.test(made.connectionId)) throw new Error('Figment gave an answer that this version does not know. Try again later.');
-  return { key, link: { site, macId: made.macId, connectionId: made.connectionId, relay: origin(made.relay, 'The relay address'), account: answer.account, apps: APPS.filter((app) => apps.includes(app)) } };
+  return { key, link: { site, macId: made.macId, connectionId: made.connectionId, relay: origin(made.relay, 'The relay address'), account: answer.account, apps: APPS.filter((app) => apps.includes(app)), send: send && apps.includes('messages') } };
 }
 
 export const leave = (link, key) => post(link.site, 'leave', { macId: link.macId, key });
 
 /** Keeps this Mac connected while Apple Connect runs. `onState`: 'online', 'offline', 'unpaired', 'replaced', 'update'. */
-export function connectFigment({ link, key, apple, log = () => {}, onState = () => {}, ...options }) {
+export function connectFigment({ link, key, apple, store, log = () => {}, onState = () => {}, notify, confirmWaitMs, ...options }) {
   const reads = createReads({ apple, apps: link.apps });
+  const sends = link.send === true && link.apps.includes('messages') ? createSends({ apple, store, notify, ...(confirmWaitMs === undefined ? {} : { confirmWaitMs }) }) : null;
+  const operations = [...reads.operations, ...(sends ? SENDS : [])];
+  // Before a message goes out, this Mac asks the relay if Figment still waits. A call that sat in a sleeping
+  // Mac's connection is old: the relay does not answer it, and nothing is sent.
+  const waiting = new Map();
+  const stillWanted = (socket, id) => new Promise((resolve) => {
+    const asked = Date.now();
+    const timer = setTimeout(() => { waiting.delete(id); resolve(false); }, GO_WAIT_MS);
+    waiting.set(id, () => { clearTimeout(timer); waiting.delete(id); resolve(Date.now() - asked < GO_WAIT_MS); });
+    socket.send(JSON.stringify({ t: 'begin', id }));
+  });
+  async function answerTo(socket, { id, operation, params, idempotencyKey }) {
+    if (!sends) return reads.answer(operation, params ?? {});
+    if (operation === 'messages.hold') return { ok: true, data: await sends.hold(params, idempotencyKey) };
+    if (operation === 'messages.release') return { ok: true, data: await sends.release(params, () => stillWanted(socket, id)) };
+    if (operation === 'messages.drop') return { ok: true, data: sends.drop(params) };
+    if (operation === 'messages.held' || operation === 'messages.receipt') {
+      const data = await (operation === 'messages.held' ? sends.held(params) : sends.receipt(params)).catch(() => null);
+      return data ? { ok: true, data } : { ok: false, error: 'not_found' };
+    }
+    return reads.answer(operation, params ?? {});
+  }
   return keepConnected({
     backoffMs: [1_000, 2_000, 5_000, 15_000, 60_000],
     ...options,
@@ -78,16 +103,18 @@ export function connectFigment({ link, key, apple, log = () => {}, onState = () 
     protocols: [SOCKET_PROTOCOL, `key.${key}`],
     finalCodes: { 4003: 'unpaired' },
     onState: (state) => { if (state !== 'connecting') onState(state === 'unauthorized' ? 'unpaired' : state); },
-    onOpen: (socket) => socket.send(JSON.stringify({ t: 'hello', app: VERSION, protocol: PROTOCOL, operations: reads.operations })),
+    onOpen: (socket) => socket.send(JSON.stringify({ t: 'hello', app: VERSION, protocol: PROTOCOL, operations })),
     async onText(socket, text) {
       let frame;
       try { frame = JSON.parse(text); } catch { return; }
       if (frame?.t === 'update') { onState('update'); return; }
+      if (frame?.t === 'go') { waiting.get(frame.id)?.(); return; }
       if (frame?.t !== 'call' || typeof frame.id !== 'string') return;
       // This Mac answers for its own pairing only.
-      const answer = frame.connectionId !== link.connectionId ? { ok: false, error: 'failed' } : await reads.answer(frame.operation, frame.params ?? {});
+      const answer = frame.connectionId !== link.connectionId ? { ok: false, error: 'failed' } : await answerTo(socket, frame);
       const app = String(frame.operation).split('.')[0];
-      if (answer.ok && !['messages.status', 'contacts.resolve'].includes(frame.operation)) log(`Figment read ${app[0].toUpperCase()}${app.slice(1)} for your assistant.`);
+      if (['messages.hold', 'messages.release'].includes(frame.operation) && answer.ok) log(`message for Figment: ${answer.data.delivery === 'not_sent' ? `not sent (${answer.data.reason})` : answer.data.state === 'held' ? 'kept on this Mac' : answer.data.state}`);
+      else if (answer.ok && !['messages.status', 'contacts.resolve', ...SENDS].includes(frame.operation)) log(`Figment read ${app[0].toUpperCase()}${app.slice(1)} for your assistant.`);
       if (!answer.ok) log(`Figment asked for ${app} and got: ${answer.error}`);
       socket.send(JSON.stringify({ t: 'answer', id: frame.id, ...answer }));
     },

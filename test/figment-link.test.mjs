@@ -100,7 +100,7 @@ test('pair, answer reads over the one connection, unpair', async (t) => {
   peer.text('{"t":"update"}');
   await until(() => /too old for Figment\. Update it: npm install -g/.test(app.text), () => app.text);
 
-  assert.match((await mac.run('status')).text, /Figment: a•••@example\.com, messages, notes; connected/);
+  assert.match((await mac.run('status')).text, /Figment: a•••@example\.com, messages, notes; sending off; connected/);
   assert.match((await mac.run('unpair')).text, /no longer paired/);
   assert.deepEqual(site.calls.at(-1), ['leave', { macId: site.macId, key }]);
   assert.equal(mac.key(), undefined);

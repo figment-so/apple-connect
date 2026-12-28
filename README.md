@@ -28,14 +28,14 @@ You choose the apps for each assistant on the Allow page.
 | Command | `apple-connect` | `apple-connect pair` |
 | Connector | Your own link | The [Figment connector](https://figment.so/icloud), with a free Figment account |
 | Passes through | Your own Cloudflare account, tunnel or computer | Figment |
-| Can do | Read and send | Read |
+| Can do | Read and send | Read and send |
 
-**Easy:** your messages pass through Figment on the way to your assistant. They are never stored.
+**Easy:** your messages pass through Figment on the way to your assistant. They are never stored. A message that waits for your approval stays on your Mac.
 **Private:** nothing goes through Figment.
 
 ### Use the Figment connector
 
-1. Run `apple-connect pair` on your Mac. Choose the apps that may be read.
+1. Run `apple-connect pair` on your Mac. Choose the apps that may be read, and if messages may be sent.
 2. Confirm the code on [figment.so/icloud/pair](https://figment.so/icloud/pair), then answer `y` on your Mac.
 3. Add the Figment connector to your assistant and press **Allow**.
 
