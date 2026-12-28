@@ -263,7 +263,7 @@ test('reminders: lists, due times where both ends count, completed ones latest f
 
 test('every tool refuses an unknown field, and publishes the direct inputs', async () => {
   const list = tools.list(owner);
-  assert.equal(list.length, 18);
+  assert.equal(list.length, 19);
   for (const { name, inputSchema } of list) {
     for (const key of ['chat', 'constructor']) {
       const required = Object.fromEntries((inputSchema.required ?? []).map((input) => [input, input === 'scopes' ? ['notes:read'] : 'text']));

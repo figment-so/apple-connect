@@ -7,6 +7,8 @@ apple-connect status          what works now
 apple-connect bots            connected assistants (bots remove <number>)
 apple-connect send-mode ask|auto [number]
 apple-connect owner-code      make a new owner code
+apple-connect on message      do something when a message comes (--from <person> --post <url> | --run <command>)
+apple-connect handlers        what you set up with "on" (handlers test|secret|remove <number>)
 apple-connect setup           choose again how the assistant reaches this Mac
 apple-connect service install|remove     start at login
 apple-connect pair            use this Mac with the Figment connector (--apps messages,notes)
@@ -24,6 +26,7 @@ To install: `npm install -g github:figment-so/apple-connect`.
 ## Where things are
 
 - Settings and bots: `~/Library/Application Support/Apple Connect` (only your user can read it).
+- Event handlers: `handlers.json` in the same folder. [How they work](event-handlers.md).
 - Keys: macOS Keychain, service `so.figment.apple-connect.self-hosted`.
 - The server: `127.0.0.1`, port 47600.
 

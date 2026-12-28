@@ -8,7 +8,7 @@ import { createMessages } from './messages.mjs';
 import { createNotes } from './notes.mjs';
 import { createReminders } from './reminders.mjs';
 import { createSendCheck, createSender, normalizeRecipient } from './send.mjs';
-import { AppleError, fullNumber } from './util.mjs';
+import { AppleError, fullNumber, samePerson } from './util.mjs';
 
 export { AppleError, normalizeRecipient };
 
@@ -48,5 +48,6 @@ export function createApple({
   return {
     ...messages, ...contacts, ...notes, ...reminders, sendText, check, checkSend,
     normalizeRecipient: (to) => normalizeRecipient(to, region), fullNumber: (value) => fullNumber(value, region),
+    samePerson: (a, b) => samePerson(a, b, region),
   };
 }

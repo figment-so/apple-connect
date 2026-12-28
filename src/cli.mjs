@@ -9,6 +9,9 @@ import { createApp } from './app.mjs';
 import { createApple } from './apple/index.mjs';
 import { regionOf } from './apple/util.mjs';
 import { makeChange, runningServer, startControl } from './control.mjs';
+import { createEvents } from './events.mjs';
+import { ON_FLAGS, addHandler, dropHandlerSecrets, handlerCommand } from './handler-commands.mjs';
+import { readHandlers } from './handlers.mjs';
 import { TOO_OLD, connectFigment, leave, pair, siteOf } from './figment/link.mjs';
 import { APPS } from './figment/reads.mjs';
 import { startHttp } from './http.mjs';
@@ -29,16 +32,19 @@ const dim = (text) => (process.stdout.isTTY ? `\x1b[2m${text}\x1b[0m` : text);
 const TERMINALS = { Apple_Terminal: 'Terminal', 'iTerm.app': 'iTerm', vscode: 'Visual Studio Code', ghostty: 'Ghostty', WarpTerminal: 'Warp', WezTerm: 'WezTerm', kitty: 'kitty', Hyper: 'Hyper' };
 const terminalName = () => TERMINALS[process.env.TERM_PROGRAM] ?? 'your terminal app';
 
+const VALUE_FLAGS = ['port', 'public-url', 'mode', 'name', 'apps', 'sending', ...ON_FLAGS];
 function parseArgs(argv) {
   const flags = {};
   const words = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (!arg.startsWith('--')) { words.push(arg); continue; }
-    const [name, inline] = arg.slice(2).split('=');
-    if (inline !== undefined) flags[name] = inline;
-    else if (argv[index + 1] !== undefined && !argv[index + 1].startsWith('--') && ['port', 'public-url', 'mode', 'name', 'apps', 'sending'].includes(name)) flags[name] = argv[index += 1];
-    else flags[name] = true;
+    const [, name, inline] = /^([^=]*)(?:=(.*))?$/s.exec(arg.slice(2));
+    let value = true;
+    if (inline !== undefined) value = inline;
+    else if (argv[index + 1] !== undefined && !argv[index + 1].startsWith('--') && VALUE_FLAGS.includes(name)) value = argv[index += 1];
+    // The same option again, for example two times --from, makes a list.
+    flags[name] = ON_FLAGS.includes(name) && flags[name] !== undefined ? [flags[name], value].flat() : value;
   }
   return { flags, words };
 }
@@ -373,6 +379,8 @@ async function start(flags, own) {
     });
   };
   const control = await startControl({ store, reach, onChange: (change) => { if (change.kind === 'figment') joinFigment(); } });
+  const events = createEvents({ store, apple, secrets, log });
+  events.start();
   const tidy = () => { try { store.sweep(); capLog(logFileOf(store)); } catch (error) { log(`tidy failed: ${error.message}`); } };
   tidy();
   setInterval(tidy, MINUTE).unref();
@@ -409,6 +417,7 @@ async function start(flags, own) {
   }
 
   const stop = async () => {
+    events.stop();
     relay?.stop();
     figment?.stop();
     for (const child of children) child.kill();
@@ -468,6 +477,8 @@ async function status() {
     const state = { online: 'connected', offline: 'not connected now', unpaired: 'no longer paired. Run: apple-connect pair', replaced: 'another copy took this pairing' }[live?.figment] ?? 'not running';
     out(`  Figment: ${link.account}, ${link.apps.join(', ')}; sending ${link.send ? 'on' : 'off'}; ${state}`);
   }
+  const handlers = readHandlers(store.dir).length;
+  if (handlers) out(`  Event handlers: ${handlers}  ${dim('(apple-connect handlers)')}`);
   if (!reach.mode) { if (!live) out('  Start it with: apple-connect start'); return; }
   const base = reach.publicUrl ?? (reach.mode === 'try' ? null : `http://localhost:${reach.port}`);
   out(`  Link: ${base ? `${base}/mcp` : 'new at each start'}  ${dim(`(${MODES[reach.mode]})`)}`);
@@ -535,6 +546,7 @@ async function reset() {
   const answer = await ask(`Delete all Apple Connect settings and bots on this Mac (${store.dir})? Type yes: `);
   if (answer !== 'yes') { out('Nothing changed.'); return; }
   if (store.config.figment) await tellFigment(store, secrets);
+  try { dropHandlerSecrets(store.dir, secrets); } catch { /* the file has a mistake */ }
   fs.rmSync(store.dir, { recursive: true, force: true });
   if (secrets.kind === 'keychain') for (const name of ['cookie-key', 'relay-secret', 'figment-key']) secrets.delete(name);
   out('Done. Your Cloudflare relay, if you made one, is removed with: apple-connect relay remove (before the reset), or in the Cloudflare dashboard.');
@@ -548,6 +560,8 @@ const HELP = `Apple Connect ${VERSION}: your assistant reads and sends iMessage 
   apple-connect bots            connected assistants  (bots remove <number>)
   apple-connect send-mode ask|auto [number]
   apple-connect owner-code      make a new owner code
+  apple-connect on message      do something when a message comes  (--from <person> --post <url> | --run <command>)
+  apple-connect handlers        what you set up with "on"  (handlers test|secret|remove <number>)
   apple-connect setup           choose again how the assistant reaches this Mac
   apple-connect service install|remove     start at login
   apple-connect pair            use this Mac with the Figment connector  (--apps messages,notes)
@@ -573,6 +587,11 @@ export async function main(argv) {
     case 'bots': return bots(rest);
     case 'send-mode': return sendMode(rest);
     case 'owner-code': return newCode((ownerCode) => makeChange(homeDir(), { kind: 'owner-code', ownerCode }));
+    case 'on': case 'handlers': {
+      const { store, secrets, apple } = context();
+      const parts = { dir: store.dir, secrets, apple, out, running: () => runningServer(store.dir) };
+      return command === 'on' ? addHandler(parts, rest, flags) : handlerCommand(parts, rest);
+    }
     case 'service': return service(rest);
     case 'relay': return relay(rest, flags);
     case 'reset': return reset();

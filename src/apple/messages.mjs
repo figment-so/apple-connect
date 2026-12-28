@@ -2,7 +2,7 @@
 import { literal, literalList, optional } from './db.mjs';
 import { decodeAttributedBody, stripPlaceholders } from './typedstream.mjs';
 import {
-  AppleError, appleMsToIso, exactPerson, fullNumber, handleKey, isoToAppleMs, matcher, messageMsSql, pageArgs, pageOf, requireText,
+  AppleError, appleMsToIso, exactPerson, isoToAppleMs, matcher, messageMsSql, pageArgs, pageOf, requireText, samePerson,
 } from './util.mjs';
 
 const GROUP_STYLE = 43;
@@ -109,13 +109,7 @@ export function createMessages(store, region) {
   async function handleIds(handles) {
     const wanted = handles.map((handle) => requireText(handle, 'handle'));
     const rows = await store.all('SELECT ROWID AS id, id AS handle FROM handle');
-    // Two full numbers are the same person only when all digits are equal.
-    // A number whose country is not known is found by its last 10 digits.
-    const same = (a, b) => {
-      const [first, second] = [fullNumber(a, region), fullNumber(b, region)];
-      return first && second ? first === second : handleKey(a) === handleKey(b);
-    };
-    return rows.filter((row) => wanted.some((handle) => same(handle, row.handle))).map((row) => row.id);
+    return rows.filter((row) => wanted.some((handle) => samePerson(handle, row.handle, region))).map((row) => row.id);
   }
 
   async function filters({ chatGuid, since, until, handle, isFromMe }) {
@@ -255,6 +249,37 @@ export function createMessages(store, region) {
     return (await store.all('SELECT ifnull(MAX(ROWID), 0) AS id FROM message'))[0].id;
   }
 
+  // The highest ROWID that was ever given. It stays when the newest message is deleted.
+  async function lastRowId() {
+    const known = (await store.columns('sqlite_sequence')).size > 0;
+    const [{ id }] = await store.all(`SELECT max(ifnull((SELECT MAX(ROWID) FROM message), 0),
+      ${known ? "ifnull((SELECT seq FROM sqlite_sequence WHERE name = 'message'), 0)" : '0'}) AS id`);
+    return id;
+  }
+
+  // The place in the table just before the first message with this date or a later one.
+  async function rowIdBefore(iso) {
+    const [{ id }] = await store.all(`SELECT MIN(m.ROWID) AS id FROM message m WHERE ${messageMsSql('m.date')} >= ${literal(isoToAppleMs(iso, 'since'))}`);
+    return id === null ? lastRowId() : id - 1;
+  }
+
+  // What was added after a ROWID, in the order in which it came. `message` is null for a row that is not a message.
+  // `ready` is false while Messages still writes the row: it has no conversation or no content yet.
+  async function rowsAfter(rowId, limit = 500) {
+    const col = optional(await store.columns('message'), 'm');
+    const rows = await store.all(`SELECT m.ROWID AS id, ${await realMessageSql()} AS real,
+        ifnull(${col('item_type')}, 0) <> 0 OR ifnull(${col('date_retracted')}, 0) <> 0 AS other,
+        EXISTS (SELECT 1 FROM chat_message_join j WHERE j.message_id = m.ROWID) AS placed
+      FROM message m WHERE m.ROWID > ${literal(rowId)} ORDER BY m.ROWID LIMIT ${literal(limit)}`);
+    const found = new Map(await loadMessages(rows.filter((row) => row.real === 1).map((row) => row.id), null, true));
+    return rows.map((row) => ({ rowId: row.id, message: found.get(row.id) ?? null, ready: row.other === 1 || (row.placed === 1 && found.has(row.id)) }));
+  }
+
+  async function getMessage(guid) {
+    const rows = await store.all(`SELECT m.ROWID AS id FROM message m WHERE m.guid = ${literal(guid)} AND ${await realMessageSql()}`);
+    return (await loadMessages(rows.map((row) => row.id), null, true))[0]?.[1] ?? null;
+  }
+
   // SQL and decoder for the delivery state of one message.
   async function statusSql() {
     const col = optional(await store.columns('message'), 'm');
@@ -302,5 +327,6 @@ export function createMessages(store, region) {
 
   return {
     listConversations, listMessages, searchMessages, chatsForHandles, chatsWithExactly, getChat, maxRowId, findSent, getStatus, probe,
+    lastRowId, rowIdBefore, rowsAfter, getMessage, messagesStamp: store.stamp,
   };
 }

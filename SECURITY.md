@@ -15,7 +15,9 @@ Please do not open a public issue for a security problem. Tell us what you found
 - **Read only.** Messages, Contacts, Notes and Reminders are opened read only. The only change Apple Connect can make is to send a message through the Messages app.
 - **No stored tokens.** Access tokens are random and stored as SHA-256 hashes. They last one hour. Refresh tokens are exchanged at each use; an old one that comes back ends the access.
 - **Keys in the Keychain.** The relay key, the cookie key and the key for Figment are in your macOS Keychain.
-- **No telemetry.** Apple Connect calls no Figment server, unless you run `apple-connect pair` or choose Figment in the setup. It calls Cloudflare only when you choose a Cloudflare road, and an assistant's own address only to read its public name (client ID metadata document).
+- **No telemetry.** Apple Connect calls no Figment server, unless you run `apple-connect pair` or choose Figment in the setup. It calls Cloudflare only when you choose a Cloudflare road, your event handler's address when you set one up, and an assistant's own address only to read its public name (client ID metadata document).
+
+- **Event handlers do what you set up.** With `apple-connect on`, new messages go to the web address or the command that you gave, and nowhere else. An assistant cannot make a handler through Apple Connect. A web address gets the whole message, so give only one that you trust. A command runs with your own rights. `events.json` holds ids of messages, no text. The keys for signatures are in the Keychain. The web address itself is in `handlers.json`, also when it holds a key.
 
 ## What the relay is
 
