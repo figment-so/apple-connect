@@ -417,9 +417,9 @@ async function start(flags, own) {
   }
 
   const stop = async () => {
-    events.stop();
     relay?.stop();
     figment?.stop();
+    await events.stop();
     for (const child of children) child.kill();
     await control.close();
     await http?.close();

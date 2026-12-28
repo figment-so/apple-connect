@@ -197,6 +197,40 @@ test('history that Messages loads again gives no event', async () => {
   assert.equal(receiver.got.length, 2);
 });
 
+test('an older copy of the database that is put back repeats nothing', async () => {
+  const mac = newMac();
+  mac.write([{ id: 'a', on: 'message', run: 'cat >> out.txt', cwd: mac.dir, createdAt: new Date(mac.time.now).toISOString() }]);
+  const events = mac.engine();
+  const copy = join(mac.dir, 'copy.db');
+  mac.add('a');
+  mac.add('b');
+  mac.sql(`VACUUM INTO '${copy}'`);
+  mac.add('c');
+  await mac.look(events);
+  mac.sql(`ATTACH '${copy}' AS old; DELETE FROM message; DELETE FROM chat_message_join;
+    INSERT INTO message SELECT * FROM old.message; INSERT INTO chat_message_join SELECT * FROM old.chat_message_join;
+    UPDATE sqlite_sequence SET seq = (SELECT MAX(ROWID) FROM message) WHERE name = 'message';`);
+  await mac.look(events);
+  mac.add('c', { guid: 'NEW-3' }); // comes again from another device
+  mac.add('d');
+  await mac.look(events);
+  const texts = readFileSync(join(mac.dir, 'out.txt'), 'utf8').trim().split('\n').map((line) => JSON.parse(line).message.text);
+  assert.deepEqual(texts, ['a', 'b', 'c', 'd']);
+});
+
+test('a command that hangs ends when Apple Connect stops', async () => {
+  const mac = newMac();
+  mac.write([{ id: 'a', on: 'message', run: 'trap "" TERM; echo $$ > pid.txt; while :; do sleep 1; done', cwd: mac.dir, createdAt: new Date(mac.time.now).toISOString() }]);
+  const events = mac.engine();
+  mac.add('hello');
+  await events.tick();
+  const file = join(mac.dir, 'pid.txt');
+  await until(() => existsSync(file) && readFileSync(file, 'utf8').trim());
+  await events.stop();
+  const pid = Number(readFileSync(file, 'utf8'));
+  await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 'the end of the command');
+});
+
 test('a failing handler is tried again with the same id, and holds up nobody', async () => {
   const [bad, silent, good] = [await newReceiver(500), await newReceiver(0), await newReceiver()];
   const mac = newMac([{ post: bad.url }, { post: silent.url }, { post: 'http://127.0.0.1:1/' }, { run: 'exit 3' }, { post: good.url }]);

@@ -21,6 +21,7 @@ export function createEvents({ store, apple, secrets, clock = Date.now, log = ()
   const recent = new Map(progress.recent); // guid -> row number of the messages that were handled
   const keys = new Map();
   const busy = new Set();
+  const commands = new Set(); // the ones that run now: functions that end them
   let handlers = [];
   let fileStamp;
   let names = { at: 0, index: null };
@@ -68,8 +69,10 @@ export function createEvents({ store, apple, secrets, clock = Date.now, log = ()
     try {
       await begin();
       const mine = handlers.map((handler) => ({ handler, own: progress.handlers[handler.id] }));
-      // Messages made a new database: its row numbers start again.
+      // Messages made a new database, or an older copy was put back: its row numbers start again lower.
+      // The messages that were handled stay known, also when they come back under the same number.
       const last = await apple.lastRowId();
+      if (mine.some(({ own }) => own.after > last)) for (const guid of recent.keys()) recent.set(guid, -1);
       for (const { own } of mine) if (own.after > last) own.after = 0;
       const news = progress.checkedAt === null ? 0 : progress.checkedAt - HISTORY_MS;
       const startedAt = clock();
@@ -132,7 +135,9 @@ export function createEvents({ store, apple, secrets, clock = Date.now, log = ()
       // Off the list before it starts: a command never runs twice for one message.
       drop();
       save();
-      answer = await run(handler, event, { timeoutMs: runMs });
+      let end;
+      answer = await run(handler, event, { timeoutMs: runMs, onStart: (stop) => { end = stop; commands.add(end); } });
+      commands.delete(end);
       if (!answer.ok) log(`Handler ${handler.id}: the command failed, ${answer.result}.`);
     } else {
       if (!keys.has(handler.id)) keys.set(handler.id, secretOf(secrets, handler.id));
@@ -146,7 +151,7 @@ export function createEvents({ store, apple, secrets, clock = Date.now, log = ()
       }
     }
     own.last = { at: new Date(clock()).toISOString(), ok: answer.ok, result: answer.result };
-    if (!stopped) save();
+    save();
   }
 
   // One look at the file and the database. Never throws.
@@ -163,7 +168,14 @@ export function createEvents({ store, apple, secrets, clock = Date.now, log = ()
   return {
     tick,
     start() { timer = setInterval(tick, pollMs); tick(); },
-    stop() { stopped = true; clearInterval(timer); },
+    // Ends the commands that run, and gives everything 2 seconds to finish.
+    async stop() {
+      stopped = true;
+      clearInterval(timer);
+      for (const end of commands) end('SIGTERM');
+      for (const limit = Date.now() + 2000; busy.size && Date.now() < limit;) await new Promise((resolve) => setTimeout(resolve, 20));
+      for (const end of commands) end('SIGKILL');
+    },
     idle: () => busy.size === 0 && !looking,
   };
 }

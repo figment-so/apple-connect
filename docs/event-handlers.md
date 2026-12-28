@@ -72,7 +72,7 @@ function isReal(rawBody, headers, secret) {
 ## When something fails
 
 - **Web address:** answer with a `2xx` status within 10 seconds. Otherwise the event comes again after 15 seconds, 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours. Then it is dropped. The `id` stays the same, so you can leave out an event that you have seen. A later message does not wait for an earlier one that failed.
-- **Command:** it runs once for each message and is not tried again. After 10 minutes it is stopped. The next message waits until the command has ended.
+- **Command:** it runs once for each message and is not tried again. After 10 minutes, or when Apple Connect stops, it is ended. The next message waits until the command has ended.
 - One handler never holds up another. `apple-connect handlers` shows the last result and what waits.
 - A handler gets no message from before it was made. After a time when Apple Connect did not run, it gets the messages that came in between.
 

@@ -105,14 +105,16 @@ export async function post(url, event, secret, { now = Date.now(), timeoutMs = P
 }
 
 // The event goes in on standard input, never in the command, so no text can change what runs.
-export function run(handler, event, { timeoutMs = RUN_MS, output = 'ignore' } = {}) {
+export function run(handler, event, { timeoutMs = RUN_MS, output = 'ignore', onStart } = {}) {
   return new Promise((resolve) => {
     // Its own process group, so that a command that hangs ends together with what it started.
     const child = spawn('/bin/sh', ['-c', handler.run], {
       cwd: handler.cwd, env: { ...process.env, ...(handler.path && { PATH: handler.path }) }, stdio: ['pipe', output, output], detached: true,
     });
     let late = false;
-    const timer = setTimeout(() => { late = true; try { process.kill(-child.pid, 'SIGKILL'); } catch { /* it has ended */ } }, timeoutMs);
+    const end = (signal) => { try { process.kill(-child.pid, signal); } catch { /* it has ended */ } };
+    const timer = setTimeout(() => { late = true; end('SIGKILL'); }, timeoutMs);
+    if (child.pid) onStart?.(end);
     const done = (ok, result) => { clearTimeout(timer); resolve({ ok, result }); };
     child.on('error', (error) => done(false, `did not start (${error.code})`));
     child.on('exit', (code, signal) => done(code === 0, late ? 'stopped: it took too long' : code === null ? `ended by ${signal}` : `exit code ${code}`));
