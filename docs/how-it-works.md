@@ -35,11 +35,11 @@ Cloudflare refuses some simple scripts by their name, for example Python's `urll
 
 ## The tools
 
-The 18 tools have the same names and the same inputs as [hosted Apple Connect](https://figment.so/icloud). Attachments, webhooks, Calendar and contact changes are hosted only.
+18 of the 19 tools have the same names and the same inputs as [hosted Apple Connect](https://figment.so/icloud). `figment_wait_for_message` is only here, over your own link. Attachments, the webhook tools, Calendar and contact changes are hosted only. Your own Mac has [event handlers](event-handlers.md) instead of webhooks.
 
 The tools:
 
-`figment_list_conversations`, `figment_find_person`, `figment_list_messages`, `figment_search_messages`, `figment_send_message`, `figment_get_send_status`, `figment_list_contacts`, `figment_get_contact`, `figment_list_note_folders`, `figment_list_notes`, `figment_get_note`, `figment_search_notes`, `figment_list_reminder_lists`, `figment_list_reminders`, `figment_get_account_status`, `figment_get_messages_connection`, `figment_request_access`, `figment_get_access_request`.
+`figment_list_conversations`, `figment_find_person`, `figment_list_messages`, `figment_search_messages`, `figment_wait_for_message`, `figment_send_message`, `figment_get_send_status`, `figment_list_contacts`, `figment_get_contact`, `figment_list_note_folders`, `figment_list_notes`, `figment_get_note`, `figment_search_notes`, `figment_list_reminder_lists`, `figment_list_reminders`, `figment_get_account_status`, `figment_get_messages_connection`, `figment_request_access`, `figment_get_access_request`.
 
 ## Limits
 

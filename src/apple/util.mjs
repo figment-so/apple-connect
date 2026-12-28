@@ -117,6 +117,13 @@ export function exactPerson(value, region) {
   return fullNumber(text, region) ?? (isPhone(text) ? digitsOf(text) : text.toLowerCase());
 }
 
+// For reading: two full numbers are the same person only when all digits are equal.
+// A number whose country is not known is found by its last 10 digits.
+export function samePerson(a, b, region) {
+  const [first, second] = [fullNumber(a, region), fullNumber(b, region)];
+  return first && second ? first === second : handleKey(a) === handleKey(b);
+}
+
 export function handleKey(handle) {
   const text = String(handle ?? '').trim();
   return isPhone(text) ? digitsOf(text).slice(-10) : text.toLowerCase();

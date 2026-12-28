@@ -66,6 +66,30 @@ Then press **Allow** on the page from your Mac and type your owner code.
 
 Codex and Claude Code on the same Mac need no Cloudflare account: choose **Only assistants on this Mac**.
 
+## React to a message
+
+Your Mac can do something when a message comes. It works on your Mac, without Figment, while Apple Connect runs.
+
+**Send every text from one person to a web address:**
+
+```sh
+apple-connect on message --from "+15550100001" --post https://example.com/hook
+```
+
+**Run a script on every text that you receive:** it gets the message as JSON on standard input.
+
+```sh
+apple-connect on message --run ./handler.sh
+```
+
+**Let an assistant wait for a reply:** tell it this.
+
+```text
+Ask +15550100001 if Friday works. Then wait for the answer with figment_wait_for_message and tell me.
+```
+
+`--from` also takes a name from your Contacts. More filters, the format and how to check the signature: [Event handlers](docs/event-handlers.md).
+
 ## Self-hosted or hosted
 
 | | Self-hosted (this project) | [Hosted Apple Connect](https://figment.so/icloud) |
@@ -74,9 +98,10 @@ Codex and Claude Code on the same Mac need no Cloudflare account: choose **Only 
 | Mac | Yours, on and awake | None needed |
 | Setup | One command | Sign in on a web page |
 | Always on | When your Mac is | Yes |
-| Tools | 18 tools | The same 18, plus attachments and webhooks |
+| Tools | 19 tools | 18 of them, plus attachments and webhooks |
+| React to a message | [Event handlers](#react-to-a-message) on your Mac | Webhooks |
 
-The 18 tools have the same names and the same inputs on both.
+The 18 shared tools have the same names and the same inputs on both. `figment_wait_for_message` is only here.
 
 ## Good to know
 

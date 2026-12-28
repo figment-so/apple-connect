@@ -2,6 +2,8 @@
 import { SCOPES } from './oauth.mjs';
 import { AppleError } from './apple/index.mjs';
 import { digitsOf, isPhone } from './apple/util.mjs';
+import { createFeed } from './feed.mjs';
+import { matches } from './handlers.mjs';
 import { SendError } from './sending.mjs';
 import { MINUTE, VERSION } from './util.mjs';
 
@@ -23,6 +25,10 @@ const object = (properties = {}, required = []) => ({ type: 'object', additional
 const HOSTED_ONLY_SCOPES = ['calendar:read', 'contacts:write'];
 const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
+// Assistants end a call after about a minute, and so does the Cloudflare relay.
+const WAIT_MAX_S = 50;
+const MAX_WAITS = 20;
+
 // name, title, description, needed scope, input schema, hints
 const TOOLS = [
   ['figment_get_account_status', 'Account status', 'Says which apps this Mac can read now, and why not if one cannot.', null, object(), READ],
@@ -35,6 +41,15 @@ const TOOLS = [
     object({ chatGuid, ...paged(50), ...filters, fields }), READ],
   ['figment_search_messages', 'Search messages', 'Searches message text. Not case sensitive. While hasMore is true, nextCursor goes on in older messages.', 'messages:read',
     object({ query: { type: 'string', minLength: 1, maxLength: 256 }, chatGuid, ...paged(50), ...filters, fields }, ['query']), READ],
+  ['figment_wait_for_message', 'Wait for a message', 'Waits until a new message comes and gives it at once: from everyone, or only from these people or in this conversation. Use it to go on when somebody replies. '
+    + 'When nothing comes, timedOut is true: call it again with the cursor of the result, so that no message is missed. Without cursor and since it waits for messages from now on.', 'messages:read',
+    object({
+      from: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', minLength: 1, maxLength: 320 }, description: 'Phone numbers with the country code, or email addresses. Any one of them counts.' },
+      chatGuid, contains: { type: 'string', minLength: 1, maxLength: 256, description: 'Only messages with this text. Not case sensitive.' },
+      timeoutSeconds: { type: 'integer', minimum: 1, maximum: WAIT_MAX_S, description: 'Default 45.' },
+      since: { ...isoDate, description: 'For the first call: also messages from this time on, for example the time of your question.' },
+      cursor: { type: 'string', minLength: 1, maxLength: 200, description: 'cursor of the result before. Replaces since.' },
+    }), READ],
   ['figment_send_message', 'Send a message', 'Sends one text. Give chatGuid for an existing conversation, or "to" (phone with its country code, for example +1..., or email) for a person. '
     + 'If the result state is approval_required, give the owner the approvalUrl and then check figment_get_send_status. One idempotencyKey sends at most once.', 'messages:send',
     object({
@@ -193,7 +208,8 @@ const NOT_FOUND = {
 const READY = { state: 'ready', message: null, account_status: { state: 'ready' } };
 const messagesState = (check) => (check.ok ? READY : { state: 'pending', message: check.message, account_status: { state: 'attention' } });
 
-export function createTools({ apple, oauth, sending, clock, log = () => {} }) {
+export function createTools({ apple, oauth, sending, clock, log = () => {}, waitPollMs = 1000 }) {
+  let waits = 0;
   // Names for phone numbers and emails, when the bot may read Contacts. Kept one minute.
   let names = { at: 0, index: null };
   async function contactNames(grant, handles) {
@@ -301,6 +317,43 @@ export function createTools({ apple, oauth, sending, clock, log = () => {} }) {
     figment_search_messages(args, grant) {
       const filter = messageFilters(args);
       return messageRead(grant, args, (page) => apple.searchMessages({ query: args.query, ...filter, ...page }), (row) => [row.handle]);
+    },
+    async figment_wait_for_message({ from: people, chatGuid: chat, contains, timeoutSeconds = 45, since, cursor }, grant) {
+      const wantedPeople = people?.map(plainHandle);
+      for (const person of wantedPeople ?? []) {
+        // A name would never match. A sender such as MYBANK is known only from its messages.
+        if (!isPhone(person) && !person.includes('@') && !(await apple.chatsForHandles([person])).length) {
+          throw new ToolError('invalid_arguments', `from takes phone numbers and email addresses, not names: ${person}. figment_find_person gives the number of a person.`);
+        }
+      }
+      const start = since === undefined ? undefined : new Date(timeOf(since, 'since')).toISOString();
+      if (waits >= MAX_WAITS) throw new ToolError('rate_limited', 'Too many calls wait now. Use one call for all people: from takes a list.');
+      if (chat !== undefined && !await apple.getChat(chat)) throw new ToolError('chat_not_found', 'There is no conversation with this id on this Mac.');
+      let after = cursor !== undefined ? readCursor(cursor).offset : start ? await apple.rowIdBefore(start) : await apple.lastRowId();
+      const wanted = (message) => message && !message.isFromMe && (cursor !== undefined || !start || message.date >= start)
+        && ['message', 'reaction'].some((on) => matches({ on, people: wantedPeople, chat, contains }, message, apple.samePerson));
+      const feed = createFeed({ apple });
+      const end = Date.now() + timeoutSeconds * 1000;
+      const found = [];
+      waits += 1;
+      try {
+        for (;;) {
+          if (grant.removed) throw new ToolError('access_removed', 'The owner removed this bot.');
+          while (await feed.changed()) {
+            const rows = await feed.read(after);
+            for (const { rowId, message } of rows) {
+              after = rowId;
+              if (wanted(message)) found.push(message);
+              if (found.length === MESSAGES_PAGE) break;
+            }
+            if (!rows.length || found.length || Date.now() >= end) break;
+            feed.again(); // there can be more rows than one read gives
+          }
+          if (found.length || Date.now() >= end) break;
+          await new Promise((resolve) => setTimeout(resolve, Math.min(waitPollMs, Math.max(1, end - Date.now()))));
+        }
+      } finally { waits -= 1; }
+      return { ...await withNames(grant, { data: found }, (row) => [row.handle]), timedOut: !found.length, cursor: writeCursor(after), mode: 'live' };
     },
     async figment_send_message(args, grant, base) {
       if (Boolean(args.chatGuid) === Boolean(args.to)) throw new ToolError('invalid_arguments', 'Give exactly one of chatGuid or to.');

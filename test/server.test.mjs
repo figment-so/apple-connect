@@ -141,7 +141,7 @@ test('full road: allow, read every app, send with approval, never send twice', a
   const list = await rpc(token, 'tools/list');
   const names = list.body.result.tools.map((entry) => entry.name);
   assert.ok(names.includes('figment_send_message') && names.includes('figment_list_reminders'));
-  assert.equal(names.length, 18);
+  assert.equal(names.length, 19);
 
   const conversations = await tool(token, 'figment_list_conversations', { page: { limit: 10 } });
   assert.equal(conversations.isError, undefined);

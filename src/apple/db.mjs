@@ -1,6 +1,6 @@
 // Read-only access to Apple's SQLite files through the sqlite3 program of macOS.
 import { execFile } from 'node:child_process';
-import { open } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { AppleError } from './util.mjs';
 
@@ -69,7 +69,13 @@ export function openStore(sqliteBin, path, missing) {
     return rows[0]?.ent ?? null;
   }
 
-  return { path, all, columns, entity };
+  // Changes when the database changes: a cheap way to see if there is anything new to read.
+  async function stamp() {
+    const parts = await Promise.all([path, `${path}-wal`].map((file) => stat(file).then((info) => `${info.mtimeMs}/${info.size}`, () => '-')));
+    return parts.join(' ');
+  }
+
+  return { path, all, columns, entity, stamp };
 }
 
 // `optional(cols, 'm')('date_edited')` is `m.date_edited`, or NULL when this
